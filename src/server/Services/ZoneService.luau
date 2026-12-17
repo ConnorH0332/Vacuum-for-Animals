@@ -24,7 +24,14 @@ function ZoneService.Start()
 	local world = workspace:WaitForChild("World")
 	-- Floors: terrain + walkable authored ground. Animals, characters and
 	-- decorative foliage (tagged NoFloor) are excluded via the Include list.
-	floorParams.FilterDescendantsInstances = { workspace.Terrain, world:WaitForChild("Ground") }
+	local floors: { Instance } = { workspace.Terrain, world:WaitForChild("Ground") }
+	for _, plot in world:WaitForChild("Plots"):GetChildren() do
+		local f = plot:FindFirstChild("Floor")
+		if f then
+			table.insert(floors, f)
+		end
+	end
+	floorParams.FilterDescendantsInstances = floors
 	-- Line of sight blockers: terrain, buildings, fences, rocks. Foliage that
 	-- should not block suction lives in World.Decor (excluded).
 	losParams.FilterDescendantsInstances = { workspace.Terrain, world:WaitForChild("Ground"), world:WaitForChild("Blockers") }

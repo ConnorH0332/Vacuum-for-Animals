@@ -30,6 +30,7 @@ export type Session = {
 	saving: boolean,
 	savedRevision: number,
 	nextSaveAt: number,
+	lastSaveClock: number?,
 	leaseExpiresAt: number,
 	saveFailures: number,
 	idCache: { [string]: any },
