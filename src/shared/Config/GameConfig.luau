@@ -1,0 +1,118 @@
+--!strict
+-- Central gameplay constants. UI and services read from here; nothing else may
+-- hold a second copy of these numbers.
+
+local GameConfig = {
+	GameTitle = "Vacuum for Animals!",
+	MaxPlayers = 4, -- must not exceed the number of authored plots
+	PlotCount = 4,
+
+	Wallet = {
+		CoinCap = 1_000_000_000,
+	},
+
+	Storage = {
+		FoodCapacity = 100, -- total food portions across all food types
+		ResourceCapacity = 200, -- total resource units across all resource types
+	},
+
+	Pens = {
+		Ids = { "pen_1", "pen_2" },
+		OccupantCapacity = 3, -- one occupant slot per animal (not weighted)
+	},
+
+	Battery = {
+		RegenDelay = 1.25, -- seconds after suction stops before recharge begins
+		RegenRate = 12, -- points per second in the field
+		SafeRegenRate = 30, -- points per second in hub / own plot / shed
+		DrainBase = 5, -- points per second while a session is active
+		DrainPerExtraTarget = 2, -- points per second per reserved target beyond the first
+		MinToStart = 10,
+		LowWarningFraction = 0.2,
+	},
+
+	Capture = {
+		TickRate = 10, -- logical capture ticks per second
+		MaxTickDt = 0.2, -- dt clamp after server stalls
+		ConeHalfAngle = 22, -- degrees
+		MinEffectiveSeconds = 0.8,
+		MaxEffectiveSeconds = 8.0,
+		GraceSeconds = 0.25, -- invalid aim tolerance before cancelling
+		FinalApproachSeconds = 0.35,
+		MouthCommitDistance = 3,
+		AimKeepaliveTimeout = 0.6, -- server cancels if no aim update for this long
+		RecoverSeconds = 0.35,
+		NozzleForwardOffset = 2.2, -- studs in front of the character's chest
+		NozzleHeightOffset = 1.2,
+		MaxOriginDrift = 6, -- clamp of origin from HumanoidRootPart
+		TargetHysteresisDegrees = 4,
+		PullFloatHeight = 1.2,
+	},
+
+	Interaction = {
+		StationRange = 12,
+		RangeTolerance = 2, -- latency forgiveness added to every range check
+		ReleaseNearPocketPadding = 30,
+	},
+
+	Garden = {
+		HarvestAmount = 3,
+		CooldownSeconds = 45,
+	},
+
+	Tutorial = {
+		BonusCoins = 80,
+	},
+
+	Data = {
+		StoreName = "VacuumAnimals_Dev_v1", -- isolated development namespace
+		ProductionStoreName = "VacuumAnimals_Prod_v1",
+		UseProductionStore = false,
+		UseMockStoreInStudio = true, -- Studio play uses an in-memory store (not persistent)
+		KeyPrefix = "player_",
+		SchemaVersion = 1,
+		AutosaveInterval = 60,
+		AutosaveJitter = 10,
+		LeaseSeconds = 180,
+		LeaseSafetyMargin = 30, -- freeze mutations if the lease is this close to expiry
+		LoadRetries = 5,
+		SaveRetries = 3,
+	},
+
+	RateLimits = {
+		Aim = { rate = 15, burst = 20 },
+		Suction = { rate = 4, burst = 6 },
+		Action = { rate = 5, burst = 8 },
+		Snapshot = { rate = 1, burst = 2 },
+	},
+
+	IdempotencyCacheSize = 128,
+	IdempotencyTtl = 120,
+
+	Wildlife = {
+		GlobalCap = 31,
+		TickRate = 15,
+		MinPlayerSpawnDistance = 12,
+		SpawnAttempts = 12,
+		AlertRadius = 7,
+		IdleMin = 1,
+		IdleMax = 4,
+		WanderMin = 8,
+		WanderMax = 18,
+		FleeSeconds = 1.5,
+		StuckSeconds = 3,
+	},
+
+	Habitat = {
+		TickRate = 6,
+		WalkSpeed = 2.5,
+	},
+
+	SafeZoneIds = { "Hub" },
+
+	Camera = {
+		EquippedOffset = Vector3.new(1.6, 0.6, 0),
+	},
+}
+
+return GameConfig
