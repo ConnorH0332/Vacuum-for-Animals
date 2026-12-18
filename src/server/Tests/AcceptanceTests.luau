@@ -32,9 +32,23 @@ local function fresh(): any
 end
 
 local function same(a: any, b: any): boolean
-	local ha = game:GetService("HttpService"):JSONEncode(a)
-	local hb = game:GetService("HttpService"):JSONEncode(b)
-	return ha == hb
+	if type(a) ~= type(b) then
+		return false
+	end
+	if type(a) ~= "table" then
+		return a == b or (a ~= a and b ~= b)
+	end
+	for k, v in a do
+		if not same(v, b[k]) then
+			return false
+		end
+	end
+	for k in b do
+		if a[k] == nil then
+			return false
+		end
+	end
+	return true
 end
 
 -- Runs a domain mutation the way TransactionService does: on a copy, kept

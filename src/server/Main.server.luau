@@ -179,6 +179,21 @@ if game:GetService("RunService"):IsStudio() then
 				args[i] = game:GetService("Players"):GetPlayers()[1]
 			end
 		end
+		if service == "preset" then
+			-- Studio-only test setup on the mock (non-persistent) profile.
+			local preset = method
+			return deps.TransactionService.run(game:GetService("Players"):GetPlayers()[1], "studio_preset", function(d)
+				if not deps.DataService.isMock() then
+					return "Forbidden", nil
+				end
+				if preset == "multitarget" then
+					d.upgrades.motor, d.upgrades.multiTarget, d.upgrades.capacity = 3, 2, 2
+				elseif preset == "coins" then
+					d.coins = 5000
+				end
+				return "Ok", nil
+			end)
+		end
 		if service == "tests" then
 			return require(script.Parent.Tests.AcceptanceTests).run(deps)
 		end

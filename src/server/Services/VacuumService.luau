@@ -142,8 +142,12 @@ local function originFor(player: Player, aim: Vector3): Vector3?
 	return estimate
 end
 
+-- Set per evaluation: true when the nozzle pokes through a wall (the segment
+-- from the player's eye to the mouth is blocked), which blocks every target.
+local nozzleBlocked = false
+
 local function hasLOS(origin: Vector3, targetPos: Vector3): boolean
-	return not deps.ZoneService.segmentBlocked(origin, targetPos)
+	return not nozzleBlocked and not deps.ZoneService.segmentBlocked(origin, targetPos)
 end
 
 function VacuumService.begin(player: Player, sessionId: number, aim: Vector3): string
@@ -282,6 +286,8 @@ local function evaluate(player: Player, sess: Session, dt: number)
 		return
 	end
 	setCharFlag(player, true, aim)
+	local hrp = (player.Character :: Model):FindFirstChild("HumanoidRootPart") :: BasePart
+	nozzleBlocked = deps.ZoneService.segmentBlocked(hrp.Position + Vector3.new(0, 1.5, 0), origin)
 	local mouthPoint = origin + aim * 1.2
 	local freeSlots = stats.capacity - ProfileSchema.backpackSlotsUsed(s.profile) - reservedSlots(sess)
 

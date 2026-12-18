@@ -232,7 +232,10 @@ end
 local function buildTerrain()
 	local t = workspace.Terrain
 	local b = ZoneConfig.WorldBounds
-	t:FillBlock(CFrame.new(b.center.X, -4, b.center.Z), Vector3.new(b.size.X + 40, 8, b.size.Z + 40), Enum.Material.Grass)
+	-- Voxel smoothing puts the surface ~2 studs above a block's top face, so the
+	-- block's top sits at y = -2 to land the walkable surface at y = 0 (the
+	-- height every authored floor, path and prop assumes).
+	t:FillBlock(CFrame.new(b.center.X, -6, b.center.Z), Vector3.new(b.size.X + 40, 8, b.size.Z + 40), Enum.Material.Grass)
 	local hill = ZoneConfig.HillPeak
 	t:FillBall(hill.center, hill.radius, Enum.Material.Grass)
 	for _, bump in { Vector3.new(150, -34, 160), Vector3.new(-30, -36, 190), Vector3.new(185, -34, 40), Vector3.new(-190, -34, 20) } do
@@ -241,10 +244,10 @@ local function buildTerrain()
 	-- Creek: carve then fill shallow water (animals avoid Water floors).
 	local cr = ZoneConfig.Creek
 	local len = cr.zEnd - cr.zStart
-	local cf = CFrame.new(cr.x, -1.5, cr.zStart + len / 2)
-	t:FillBlock(cf + Vector3.new(0, 1.5, 0), Vector3.new(cr.width, 4, len), Enum.Material.Air)
-	t:FillBlock(cf + Vector3.new(0, -2.5, 0), Vector3.new(cr.width + 2, 2, len), Enum.Material.Mud)
-	t:FillBlock(cf, Vector3.new(cr.width, 2.6, len), Enum.Material.Water)
+	local cf = CFrame.new(cr.x, 0, cr.zStart + len / 2)
+	t:FillBlock(cf + Vector3.new(0, -1, 0), Vector3.new(cr.width, 6, len), Enum.Material.Air)
+	t:FillBlock(cf + Vector3.new(0, -6, 0), Vector3.new(cr.width + 4, 4, len), Enum.Material.Mud)
+	t:FillBlock(cf + Vector3.new(0, -2.5, 0), Vector3.new(cr.width, 3, len), Enum.Material.Water)
 	t:FillBall(Vector3.new(cr.x, -3, cr.zStart), 7, Enum.Material.Water)
 end
 
