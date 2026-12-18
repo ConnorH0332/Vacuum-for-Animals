@@ -12,6 +12,8 @@ local ResourceConfig = require(Shared.Config.ResourceConfig)
 local GameConfig = require(Shared.Config.GameConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
 local Protocol = require(Shared.Protocol)
+local ZoneConfig = require(Shared.Config.ZoneConfig)
+local Objective = require(Shared.Objective)
 
 local Kit = require(script.Parent.Kit)
 local Col = Kit.Theme.Colors
@@ -58,16 +60,51 @@ return function(deps: any)
 		return r
 	end
 
+	-- Release guidance (V14): name the pocket and its current availability
+	-- before confirming, and offer a feasible alternative when it is full.
+	local function pocketAvailability(pocketId: string): (number, number)
+		local status = ReplicatedStorage:FindFirstChild("WildlifeStatus")
+		if not status then
+			return 0, 0
+		end
+		local cap = (status:GetAttribute(pocketId .. "Cap") :: number?) or 0
+		local active = (status:GetAttribute(pocketId .. "Active") :: number?) or 0
+		local globalRoom = ((status:GetAttribute("GlobalCap") :: number?) or 0) - ((status:GetAttribute("GlobalActive") :: number?) or 0)
+		return math.max(0, math.min(cap - active, globalRoom)), cap
+	end
+
+	local function freePen(p: any): string?
+		for _, penId in GameConfig.Pens.Ids do
+			if #ProfileSchema.penOccupants(p, penId) < GameConfig.Pens.OccupantCapacity then
+				return penId
+			end
+		end
+		return nil
+	end
+
 	local function confirmRelease(animalId: string, speciesId: string)
 		local s = SpeciesConfig.ById[speciesId]
+		local pocket = ZoneConfig.PocketById[s.pocketId]
+		local room, cap = pocketAvailability(s.pocketId)
+		local p = State.profile
+		local pen = p and freePen(p)
+		local where = string.format("Release it at the %s (%s).", pocket.displayName, s.biome)
+		local availability = if room > 0
+			then string.format("The %s has room for %d more right now (%d/%d).", pocket.displayName, room, cap - room, cap)
+			else string.format("The %s is full right now (%d/%d), so a release there would be refused.", pocket.displayName, cap, cap)
+		local alternative = if room > 0 then "" elseif pen then string.format(" You can place it in %s instead, or wait for a vacancy (an animal there gets caught).", Objective.penLabel(pen)) else " Both pens are full: wait for a vacancy there (an animal gets caught), or keep it for now."
 		deps.Confirm.ask({
 			title = "Release " .. s.displayName .. "?",
-			body = "This animal leaves your collection permanently (journal entry stays). Release it in the " .. s.biome .. " near its home: " .. s.pocketId .. ".",
-			confirmText = "Release",
+			body = "This animal leaves your collection permanently; its journal entry stays and you get no coins. " .. where .. " " .. availability .. alternative,
+			confirmText = if room > 0 then "Release" else "Try anyway",
 			danger = true,
 		}, function()
 			Net.request(Protocol.Actions.ReleaseAnimal, { animalId = animalId }, function(res)
-				UI.showResult(res, s.displayName .. " released back to the meadow.")
+				if not res.success and res.details and res.details.pocket then
+					UI.toast(string.format("%s (%s)", res.message or Protocol.message(res.code), res.details.pocket), "error")
+				else
+					UI.showResult(res, s.displayName .. " released back to the " .. pocket.displayName .. ".")
+				end
 				if res.success then
 					deps.Audio.play("release")
 				end

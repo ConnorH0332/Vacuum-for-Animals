@@ -74,6 +74,20 @@ local function totalActive(): number
 	return n
 end
 
+-- Public, read-only availability for release guidance (V14). Clients only
+-- display it; the server re-checks every release.
+local statusFolder: Configuration? = nil
+local function publish(pocketId: string?)
+	local f = statusFolder
+	if not f then
+		return
+	end
+	if pocketId then
+		f:SetAttribute(pocketId .. "Active", pocketActive[pocketId] or 0)
+	end
+	f:SetAttribute("GlobalActive", totalActive())
+end
+
 local function occupiedPositions(): { Vector3 }
 	local out = {}
 	for _, e in entities do
@@ -118,6 +132,7 @@ function WildlifeService.spawnAt(speciesId: string, pocketId: string, floorPos: 
 	model.Parent = folder
 	entities[id] = e
 	pocketActive[pocketId] = (pocketActive[pocketId] or 0) + 1
+	publish(pocketId)
 	setState(e, "Idle", rng:NextNumber(W.IdleMin, W.IdleMax))
 	return e
 end
@@ -165,6 +180,7 @@ local function removeEntity(e: Entity, scheduleRespawn: boolean)
 	e.alive = false
 	entities[e.id] = nil
 	pocketActive[e.pocketId] = math.max(0, (pocketActive[e.pocketId] or 1) - 1)
+	publish(e.pocketId)
 	e.model:Destroy()
 	if scheduleRespawn then
 		scheduleVacancy(e.pocketId)
@@ -404,6 +420,20 @@ function WildlifeService.Start()
 	folder.Name = "WildCreatures"
 	folder.Parent = runtime
 
+	local status = game:GetService("ReplicatedStorage"):FindFirstChild("WildlifeStatus") :: Configuration?
+	if not status then
+		local c = Instance.new("Configuration")
+		c.Name = "WildlifeStatus"
+		c.Parent = game:GetService("ReplicatedStorage")
+		status = c
+	end
+	statusFolder = status
+	local st = status :: Configuration
+	st:SetAttribute("GlobalCap", W.GlobalCap)
+	for _, pocket in ZoneConfig.Pockets do
+		st:SetAttribute(pocket.id .. "Cap", pocket.targetCount)
+	end
+
 	-- Initial prepopulation.
 	for _, pocket in ZoneConfig.Pockets do
 		pocketActive[pocket.id] = 0
@@ -464,7 +494,7 @@ function WildlifeService.spawnReleased(speciesId: string, pocketId: string, near
 		return nil, "PocketFull"
 	end
 	if (pocketActive[pocketId] or 0) >= pocket.targetCount or totalActive() >= W.GlobalCap then
-		return nil, "PocketFull"
+		return nil, "PocketFull" -- the cap is never bypassed; an owned record is never deleted
 	end
 	local pos = deps.ZoneService.sampleSpawn(pocketId, rng, 0, occupiedPositions(), near, 6)
 	if not pos then

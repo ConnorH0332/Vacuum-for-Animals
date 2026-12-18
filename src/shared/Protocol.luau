@@ -38,6 +38,7 @@ Protocol.Actions = {
 	PurchaseUpgrade = "PurchaseUpgrade",
 	PurchaseFood = "PurchaseFood",
 	HideTutorial = "HideTutorial",
+	AckWelcome = "AckWelcome",
 	UpdateSettings = "UpdateSettings",
 }
 

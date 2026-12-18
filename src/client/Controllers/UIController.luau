@@ -17,6 +17,15 @@ local StateController = require(script.Parent.StateController)
 
 local Col = Kit.Theme.Colors
 
+-- Accurate recovery status for a frozen session (V02).
+local FROZEN_TEXT: { [string]: string } = {
+	lease_expiring = "Saving is paused while storage reconnects. Your progress is kept; rejoin to keep playing.",
+	lease_lost = "Your sanctuary was opened in another server. Please rejoin.",
+	stale = "Your sanctuary was updated elsewhere. Please rejoin.",
+	corrupt = "We couldn't save safely. Nothing was overwritten; please rejoin.",
+	default = "Saving is paused. Your progress is kept; please rejoin to keep playing safely.",
+}
+
 local UIController = {}
 UIController.gui = nil :: ScreenGui?
 UIController.panels = {} :: { [string]: any }
@@ -274,8 +283,6 @@ function UIController.Start()
 			elseif rt and not rt.frozen then
 				UIController.banner(nil, nil)
 			end
-		elseif p.kind == "welcome" then
-			UIController.toast(p.text, "info")
 		end
 	end)
 	StateController.Changed:Connect(function(reason)
@@ -284,7 +291,7 @@ function UIController.Start()
 			return
 		end
 		if rt.frozen then
-			UIController.banner("error", "Saving is paused. Please rejoin to keep playing safely.")
+			UIController.banner("error", FROZEN_TEXT[rt.frozenReason or ""] or FROZEN_TEXT.default)
 		elseif rt.isTestProfile then
 			UIController.banner("info", "TEST PROFILE – NOT PERSISTENT")
 		elseif reason == "snapshot" then

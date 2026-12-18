@@ -11,7 +11,6 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
 local Stats = require(Shared.Stats)
-local TutorialConfig = require(Shared.Config.TutorialConfig)
 
 local Tutorial = require(script.Parent.Parent.Domain.Tutorial)
 
@@ -298,9 +297,8 @@ local function onPlayerAdded(player: Player)
 	deps.HabitatService.reconcile(player)
 	deps.GardenService.refresh(player)
 	deps.AnalyticsService.count("session_ready")
-	if not profile.tutorial.welcomed then
-		deps.StateService.notice(player, "welcome", TutorialConfig.WelcomeText)
-	end
+	-- The welcome is shown by the client once its state is ready and then
+	-- acknowledged with AckWelcome (V11); nothing is pushed here.
 	spawnCharacter(s)
 end
 

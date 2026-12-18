@@ -18,7 +18,6 @@ end
 function TutorialService.hide(player: Player, args: any)
 	return deps.TransactionService.run(player, "hideTutorial", function(draft)
 		draft.tutorial.guidanceHidden = args.hidden == true
-		draft.tutorial.welcomed = true
 		return Codes.Ok, { hidden = draft.tutorial.guidanceHidden }
 	end)
 end
@@ -45,6 +44,18 @@ function TutorialService.updateSettings(player: Player, args: any)
 		if args.showHints ~= nil then
 			st.showHints = args.showHints == true
 		end
+		return Codes.Ok, nil
+	end)
+end
+
+-- Records that the client actually displayed the welcome (V11). Idempotent:
+-- acknowledging again is a no-op success that changes nothing.
+function TutorialService.ackWelcome(player: Player, _args: any)
+	local s = deps.StateService.getReady(player)
+	if s and s.profile.tutorial.welcomed then
+		return { success = true, code = Codes.Ok, revision = s.revision }
+	end
+	return deps.TransactionService.run(player, "ackWelcome", function(draft)
 		draft.tutorial.welcomed = true
 		return Codes.Ok, nil
 	end)

@@ -1,22 +1,28 @@
 --!strict
--- Shows the current tutorial objective (derived on the server) with dynamic
--- detail text and a guide beam toward the target. Hiding guidance never
--- changes the step or the one-time bonus.
+-- Guidance display (V05, V06, V11).
+-- * The objective is derived locally from the private state by the shared
+--   Objective module (no server polling); milestones and the bonus stay on the
+--   server and are never changed here.
+-- * A guide beam plus a world marker point at the objective's real target,
+--   resolved through the player's actual plot transform.
+-- * Home is an independent local waypoint to the assigned plot entrance. It
+--   works when guidance is hidden or Done, shows direction and distance, clears
+--   on arrival or plot reassignment, and then the previous guidance resumes.
+-- * The welcome is shown once the client has state, then acknowledged.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local TutorialConfig = require(Shared.Config.TutorialConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
-local SpeciesConfig = require(Shared.Config.SpeciesConfig)
-local ResourceConfig = require(Shared.Config.ResourceConfig)
-local GameConfig = require(Shared.Config.GameConfig)
-local ProfileSchema = require(Shared.ProfileSchema)
-local MathUtil = require(Shared.MathUtil)
+local Objective = require(Shared.Objective)
+local Protocol = require(Shared.Protocol)
 
 local StateController = require(script.Parent.StateController)
+local UIController = require(script.Parent.UIController)
+local Net = require(script.Parent.Net)
 local HUD = require(script.Parent.Parent.UI.HUD)
 
 local TutorialController = {}
@@ -24,13 +30,20 @@ local TutorialController = {}
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
-local beamHolder: Part? = nil
+local GUIDE_COLOR = Color3.fromRGB(14, 92, 99) -- dark teal: readable on sand and grass
+local HOME_COLOR = Color3.fromRGB(242, 154, 66)
+local ARRIVE_DISTANCE = 12
+
+local holder: Part? = nil
 local beam: Beam? = nil
 local a0: Attachment? = nil
 local a1: Attachment? = nil
+local marker: BillboardGui? = nil
+local markerLabel: TextLabel? = nil
 
-local function plotDef(): any?
-	local id = StateController.myPlotId()
+local home = { active = false, plotId = nil :: string? }
+
+local function plotDef(id: string?): any?
 	for _, d in ZoneConfig.Plots do
 		if d.id == id then
 			return d
@@ -39,108 +52,79 @@ local function plotDef(): any?
 	return nil
 end
 
-local function firstAnimal(p: any, location: string, needState: string?): any?
-	local ids = ProfileSchema.sortedIds(p, function(_id, a)
-		return a.location == location and (needState == nil or a.careState == needState)
-	end)
-	return if ids[1] then p.animals[ids[1]] else nil
+local function homePosition(plotId: string?): Vector3?
+	local def = plotDef(plotId)
+	return def and ZoneConfig.plotToWorld(def, ZoneConfig.PlotLayout.Entrance + Vector3.new(0, 4, 0))
 end
 
-local function targetPosition(target: string?): Vector3?
-	local def = plotDef()
-	if target == "MeadowArch" then
+-- Resolves an objective target to a world position using real plot transforms.
+function TutorialController.targetPosition(kind: string?, id: string?): Vector3?
+	local def = plotDef(StateController.myPlotId())
+	if kind == "Arch" then
 		return ZoneConfig.Meadow.arch + Vector3.new(0, 4, 0)
-	elseif target == "Shrubs" then
-		return ZoneConfig.PocketById.Shrubs.center + Vector3.new(0, 3, 0)
-	elseif target == "Hill" then
-		return ZoneConfig.PocketById.Hill.center + Vector3.new(0, 3, 0)
-	elseif target == "Exchange" then
+	elseif kind == "Pocket" then
+		local pocket = id and ZoneConfig.PocketById[id]
+		return pocket and pocket.center + Vector3.new(0, 3, 0)
+	elseif kind == "Exchange" then
 		return ZoneConfig.Hub.exchange.counter + Vector3.new(0, 3, 0)
-	elseif target == "Workshop" then
+	elseif kind == "Workshop" then
 		return ZoneConfig.Hub.workshop.counter + Vector3.new(0, 3, 0)
-	elseif def and target == "OwnPlot" then
+	elseif not def then
+		return nil
+	elseif kind == "Plot" then
 		return ZoneConfig.plotToWorld(def, ZoneConfig.PlotLayout.Entrance + Vector3.new(0, 4, 0))
-	elseif def and target == "OwnPen" then
-		return ZoneConfig.plotToWorld(def, ZoneConfig.PlotLayout.Pens.pen_1.gate + Vector3.new(0, 3, 0))
-	elseif def and target == "OwnCollector" then
+	elseif kind == "Pen" then
+		local pen = id and ZoneConfig.PlotLayout.Pens[id]
+		return pen and ZoneConfig.plotToWorld(def, pen.gate + Vector3.new(0, 3, 0))
+	elseif kind == "Collector" then
 		return ZoneConfig.plotToWorld(def, ZoneConfig.PlotLayout.Collector + Vector3.new(0, 3, -3))
+	elseif kind == "Garden" then
+		local node = id and ZoneConfig.PlotLayout.Garden[id]
+		return node and ZoneConfig.plotToWorld(def, node + Vector3.new(0, 3, 0))
 	end
 	return nil
 end
 
--- Objective text with live details (slots, timers, amounts).
-function TutorialController.objective(): (string?, string?)
-	local p = StateController.profile
-	if not p then
-		return nil, nil
+local function inputKind(): string
+	local mode = UserInputService.PreferredInput
+	if mode == Enum.PreferredInput.Touch then
+		return "Touch"
+	elseif mode == Enum.PreferredInput.Gamepad then
+		return "Gamepad"
 	end
-	local t = p.tutorial
-	if t.guidanceHidden or t.step == "Done" then
-		return nil, nil
-	end
-	local idx = TutorialConfig.Index[t.step]
-	local step = idx and TutorialConfig.Steps[idx]
-	if not step then
-		return nil, nil
-	end
-	local text = step.text
-	local now = StateController.serverNow()
-	if t.step == "ReturnToPlot" then
-		text = string.format("Backpack slots: %d/%d. Return to your sanctuary.", StateController.slotsUsed(), StateController.capacity())
-	elseif t.step == "PlaceAnimal" then
-		text = "Open the pen manager, choose your Cottonbun, then place it into a pen."
-	elseif t.step == "FeedAnimal" then
-		local a = firstAnimal(p, "Habitat", "NeedsFeed")
-		if a then
-			local sp = SpeciesConfig.ById[a.speciesId]
-			text = string.format("Feed your %s. Produce ready in %d seconds.", sp.displayName, sp.productionSeconds)
-		else
-			local prod = firstAnimal(p, "Habitat", "Producing")
-			if prod and prod.readyAt then
-				local sp = SpeciesConfig.ById[prod.speciesId]
-				local r = ResourceConfig.ById[sp.outputResourceId]
-				text = string.format("%s ready in %s.", r.pluralName, MathUtil.formatSeconds(prod.readyAt - now))
-			end
-		end
-	elseif t.step == "CollectResource" then
-		local prod = firstAnimal(p, "Habitat", nil)
-		if prod then
-			local sp = SpeciesConfig.ById[prod.speciesId]
-			local r = ResourceConfig.ById[sp.outputResourceId]
-			if prod.readyAt and prod.readyAt > now and prod.careState == "Producing" then
-				text = string.format("%s ready in %s.", r.pluralName, MathUtil.formatSeconds(prod.readyAt - now))
-			else
-				text = string.format("Collect your %s.", r.pluralName)
-			end
-		end
-	elseif t.step == "SellResource" then
-		local total = 0
-		local value = 0
-		for id, n in p.resources do
-			local r = ResourceConfig.ById[id]
-			if r and n > 0 then
-				total += n
-				value += n * r.unitPrice
-			end
-		end
-		if total > 0 then
-			text = string.format("Sell at the Resource Exchange: +%d Coins", value)
-			if not t.bonusClaimed then
-				text ..= string.format(" · First-cycle bonus +%d Coins", GameConfig.Tutorial.BonusCoins)
-			end
-		end
-	elseif t.step == "BuyMotor2" then
-		text = string.format("Upgrade to Motor Level 2 to catch Woolbleat. (%d Coins)", p.coins)
-	end
-	return text, step.target
+	return "KeyboardMouse"
 end
 
-local function ensureBeam()
-	if beamHolder and beamHolder.Parent then
+local function isEquipped(): boolean
+	local char = player.Character
+	return char ~= nil and char:FindFirstChild("Vacuum") ~= nil
+end
+
+function TutorialController.objective(): any?
+	local p = StateController.profile
+	if not p then
+		return nil
+	end
+	return Objective.compute(p, {
+		now = StateController.serverNow(),
+		input = inputKind(),
+		equipped = isEquipped(),
+	})
+end
+
+local function ensureGuide()
+	if holder and holder.Parent and marker and marker.Parent then
 		return
 	end
+	-- Rebuild cleanly if either half was removed (respawn, camera swap).
+	if holder then
+		holder:Destroy()
+	end
+	if marker then
+		marker:Destroy()
+	end
 	local h = Instance.new("Part")
-	h.Name = "TutorialGuide"
+	h.Name = "GuidanceMarker"
 	h.Anchored = true
 	h.CanCollide = false
 	h.CanQuery = false
@@ -155,21 +139,169 @@ local function ensureBeam()
 	local b = Instance.new("Beam")
 	b.Attachment0 = att0
 	b.Attachment1 = att1
-	b.Color = ColorSequence.new(Color3.fromRGB(242, 154, 66))
-	b.LightEmission = 0.6
-	b.Width0 = 0.6
-	b.Width1 = 0.6
+	b.LightEmission = 0.2
+	b.Width0 = 1.1
+	b.Width1 = 0.5
 	b.FaceCamera = true
 	b.Texture = "rbxasset://textures/particles/sparkles_main.dds"
 	b.TextureMode = Enum.TextureMode.Static
 	b.TextureLength = 2
 	b.TextureSpeed = 1.5
-	b.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.6), NumberSequenceKeypoint.new(0.2, 0.2), NumberSequenceKeypoint.new(1, 0.4) })
+	b.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(0.2, 0.05), NumberSequenceKeypoint.new(1, 0.3) })
 	b.Parent = h
-	beamHolder, beam, a0, a1 = h, b, att0, att1
+	-- World marker at the target: label + live distance, visible through walls.
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "TargetMarker"
+	bb.Size = UDim2.fromOffset(180, 46)
+	bb.AlwaysOnTop = true
+	bb.LightInfluence = 0
+	bb.MaxDistance = 600
+	bb.ResetOnSpawn = false
+	local frame = Instance.new("TextLabel")
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.BackgroundColor3 = Color3.fromRGB(255, 244, 222)
+	frame.BackgroundTransparency = 0.05
+	frame.Font = Enum.Font.GothamBold
+	frame.TextSize = 16
+	frame.TextWrapped = true
+	frame.TextColor3 = Color3.fromRGB(41, 54, 58)
+	frame.Parent = bb
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = frame
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 2
+	stroke.Color = GUIDE_COLOR
+	stroke.Parent = frame
+	bb.Parent = player:WaitForChild("PlayerGui")
+	holder, beam, a0, a1, marker, markerLabel = h, b, att0, att1, bb, frame
+end
+
+local function hideGuide()
+	if beam then
+		beam.Enabled = false
+	end
+	if marker then
+		marker.Enabled = false
+	end
+end
+
+local function showGuide(target: Vector3, label: string, color: Color3, root: BasePart)
+	ensureGuide()
+	local from = root.Position + Vector3.new(0, -1.5, 0)
+	local dir = target - from
+	local dist = dir.Magnitude
+	if dist < 1 then
+		hideGuide()
+		return
+	end
+	local len = math.min(dist, 18)
+	;(a0 :: Attachment).WorldPosition = from + dir.Unit * 2
+	;(a1 :: Attachment).WorldPosition = from + dir.Unit * len
+	local b = beam :: Beam
+	b.Color = ColorSequence.new(color)
+	b.Enabled = dist > 14
+	local m = marker :: BillboardGui
+	;(holder :: Part).Position = target
+	m.Adornee = holder
+	m.StudsOffsetWorldSpace = Vector3.new(0, 3, 0)
+	m.Enabled = dist > 10
+	local l = markerLabel :: TextLabel
+	l.Text = string.format("%s\n%d studs", label, math.floor(dist + 0.5))
+	;(l:FindFirstChildOfClass("UIStroke") :: UIStroke).Color = color
+end
+
+local TARGET_LABEL = {
+	Arch = "Meadow Entrance",
+	Collector = "Resource Collector",
+	Exchange = "Resource Exchange",
+	Workshop = "Upgrade Workshop",
+	Plot = "Your Sanctuary",
+}
+
+local function labelFor(o: any): string
+	if o.targetKind == "Pocket" then
+		local pocket = ZoneConfig.PocketById[o.targetId]
+		return pocket and pocket.displayName or "Meadow"
+	elseif o.targetKind == "Pen" then
+		return Objective.penLabel(o.targetId)
+	elseif o.targetKind == "Garden" then
+		return "Garden"
+	end
+	return TARGET_LABEL[o.targetKind] or "Objective"
+end
+
+-- Home waypoint (V06). Never mutates tutorial state.
+function TutorialController.toggleHome()
+	if home.active then
+		home.active = false
+		UIController.toast("Home marker cleared.", "info")
+		return
+	end
+	local plotId = StateController.myPlotId()
+	if not homePosition(plotId) then
+		UIController.toast("Your sanctuary isn't assigned yet.", "error")
+		return
+	end
+	home.active = true
+	home.plotId = plotId
+	UIController.toast("Home marker set: follow the orange beam to your sanctuary entrance.", "info")
+end
+
+function TutorialController.homeActive(): boolean
+	return home.active
+end
+
+local function updateHome(root: BasePart): boolean
+	if not home.active then
+		return false
+	end
+	local plotId = StateController.myPlotId()
+	if plotId ~= home.plotId then
+		home.active = false
+		UIController.toast("Your sanctuary changed; the old home marker was cleared.", "info")
+		return false
+	end
+	local pos = homePosition(plotId)
+	if not pos then
+		home.active = false
+		return false
+	end
+	local flat = Vector3.new(root.Position.X - pos.X, 0, root.Position.Z - pos.Z)
+	if flat.Magnitude <= ARRIVE_DISTANCE then
+		home.active = false
+		UIController.toast("You're home!", "success")
+		return false
+	end
+	showGuide(pos, "Home", HOME_COLOR, root)
+	HUD.setObjective(string.format("Walking home: %d studs to your sanctuary entrance.", math.floor(flat.Magnitude)))
+	return true
+end
+
+-- Welcome once the client has state; acknowledged so it never repeats (V11).
+local welcomeShown = false
+local function maybeWelcome()
+	local p = StateController.profile
+	if welcomeShown or not StateController.ready or not p or p.tutorial.welcomed then
+		return
+	end
+	welcomeShown = true
+	local input = inputKind()
+	local how = if input == "Touch"
+		then "Tap the Vacuum in your toolbar, then hold the Suction button on an animal."
+		elseif input == "Gamepad" then "Equip the Vacuum from your toolbar, then hold RT on an animal."
+		else "Press 1 to equip the Vacuum, then hold the left mouse button on an animal."
+	UIController.toast("Welcome to your sanctuary! Find animals, bring them home, care for them and upgrade your vacuum. " .. how, "info")
+	Net.request(Protocol.Actions.AckWelcome, {}, function(res)
+		if not res.success then
+			welcomeShown = false -- try again on the next state change
+		end
+	end)
 end
 
 function TutorialController.Start()
+	StateController.Changed:Connect(maybeWelcome)
+	maybeWelcome()
 	local acc = 0
 	RunService.Heartbeat:Connect(function(dt)
 		acc += dt
@@ -177,22 +309,17 @@ function TutorialController.Start()
 			return
 		end
 		acc = 0
-		local text, target = TutorialController.objective()
-		HUD.setObjective(text)
-		local pos = if text then targetPosition(target) else nil
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if pos and root and (root.Position - pos).Magnitude > 14 then
-			ensureBeam()
-			local from = root.Position + Vector3.new(0, -1.5, 0)
-			-- Short guide segment pointing toward the target (not a full line).
-			local dir = (pos - from)
-			local len = math.min(dir.Magnitude, 18)
-			local to = from + dir.Unit * len
-			;(a0 :: Attachment).WorldPosition = from + dir.Unit * 2
-			;(a1 :: Attachment).WorldPosition = to
-			;(beam :: Beam).Enabled = true
-		elseif beam then
-			beam.Enabled = false
+		if root and updateHome(root) then
+			return
+		end
+		local o = TutorialController.objective()
+		HUD.setObjective(o and o.text)
+		local pos = if o then TutorialController.targetPosition(o.targetKind, o.targetId) else nil
+		if o and pos and root then
+			showGuide(pos, labelFor(o), GUIDE_COLOR, root)
+		else
+			hideGuide()
 		end
 	end)
 end

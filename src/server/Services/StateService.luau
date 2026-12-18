@@ -195,6 +195,7 @@ local function runtimeView(s: Session): any
 		plotId = s.plotId,
 		isTestProfile = s.isTestProfile,
 		frozen = s.frozen,
+		frozenReason = s.frozenReason,
 	}
 end
 

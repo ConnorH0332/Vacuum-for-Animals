@@ -135,6 +135,7 @@ local schemas: { [string]: { [string]: (any) -> (boolean, any) } } = {
 	[A.PurchaseUpgrade] = { trackId = oneOf(trackIds), toLevel = int(2, 10) },
 	[A.PurchaseFood] = { quantity = int(1, 10) },
 	[A.HideTutorial] = { hidden = bool },
+	[A.AckWelcome] = {},
 	[A.UpdateSettings] = {
 		sfxVolume = optional(num01),
 		musicVolume = optional(num01),
@@ -231,6 +232,7 @@ function RemoteRouterService.Start()
 		[A.PurchaseUpgrade] = d.UpgradeService.purchaseUpgrade,
 		[A.PurchaseFood] = d.UpgradeService.purchaseFood,
 		[A.HideTutorial] = d.TutorialService.hide,
+		[A.AckWelcome] = d.TutorialService.ackWelcome,
 		[A.UpdateSettings] = d.TutorialService.updateSettings,
 	}
 	local R = d.Remotes

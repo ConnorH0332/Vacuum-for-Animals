@@ -41,8 +41,8 @@ UIController.Init()
 local gui = UIController.gui :: ScreenGui
 
 local function returnHome()
-	-- Respawn at your own plot (server pivots new characters to the plot).
-	UIController.toast("Head back along the path to your sanctuary — follow the teal beacon.", "info")
+	-- Toggles a local waypoint to the assigned plot entrance (V06).
+	TutorialController.toggleHome()
 end
 
 local refs = HUD.build(gui, {

@@ -98,7 +98,9 @@ function InventoryService.release(player: Player, args: any)
 	)
 	local entity, why = deps.WildlifeService.spawnReleased(rec.speciesId, pocket.id, near)
 	if not entity then
-		return fail(why or Codes.NoSafeSpot)
+		local r = fail(why or Codes.NoSafeSpot)
+		r.details = { pocket = pocket.displayName, pocketId = pocket.id }
+		return r
 	end
 	local res = deps.TransactionService.run(player, "release", function(draft)
 		return Animals.removeForRelease(draft, args.animalId)
