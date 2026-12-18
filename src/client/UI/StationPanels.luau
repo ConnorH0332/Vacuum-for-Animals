@@ -137,7 +137,7 @@ function StationPanels.exchange(deps: any)
 		panel.root.Visible = true
 		receipt.Text = ""
 		qty = {}
-		busy = false
+		-- busy is left alone: a pending request always resolves (reply or Net timeout).
 		api.refresh()
 	end
 	function api.close()
@@ -289,7 +289,7 @@ function StationPanels.workshop(deps: any)
 	end
 	function api.open(_ctx: any)
 		panel.root.Visible = true
-		busy = false
+		-- busy is left alone: a pending request always resolves (reply or Net timeout).
 		api.refresh()
 	end
 	function api.close()
@@ -386,7 +386,7 @@ function StationPanels.collector(deps: any)
 	end
 	function api.open(c: any)
 		ctx = c
-		busy = false
+		-- busy is left alone: a pending request always resolves (reply or Net timeout).
 		result.Text = ""
 		panel.root.Visible = true
 		api.refresh()
