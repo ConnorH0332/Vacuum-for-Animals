@@ -1,0 +1,7 @@
+V01 baseline reproduction (dev copy, MockStore, synthetic key player_-777001), before any persistence edit:
+A load ok=true
+A saves 5 coins @v1 + release: ok=true
+B load ok=true coins=5
+B saves 20 coins @v2 + release: ok=true
+A (stale) saves 5 coins @v2: ok=true     <-- stale session overwrote B's v2
+C load coins=nil (expected 20)           <-- C then blocked by A's re-created lease
