@@ -37,6 +37,7 @@ export type Objective = {
 local Objective = {}
 
 local PEN_IDS = GameConfig.Pens.Ids
+local SanctuaryStats = require(script.Parent.SanctuaryStats)
 
 function Objective.penLabel(penId: string): string
 	local idx = table.find(PEN_IDS, penId) or 0
@@ -71,7 +72,7 @@ local function catchable(p: any): { any }
 	local power = Stats.derive(p.upgrades).power
 	local list = {}
 	for _, s in SpeciesConfig.List do
-		if s.minPower <= power + 1e-6 then
+		if s.minPower <= power + 1e-6 and SanctuaryStats.regionUnlocked(p, s.regionId) then
 			table.insert(list, s)
 		end
 	end
@@ -83,11 +84,11 @@ local function freeSlots(p: any): number
 end
 
 local function resourceSpace(p: any): number
-	return GameConfig.Storage.ResourceCapacity - ProfileSchema.resourceTotal(p)
+	return SanctuaryStats.freeResource(p)
 end
 
 local function foodSpace(p: any): number
-	return GameConfig.Storage.FoodCapacity - ProfileSchema.foodTotal(p)
+	return SanctuaryStats.freeFood(p)
 end
 
 local function isReady(a: any, now: number): boolean
@@ -109,7 +110,7 @@ local function gardenFor(p: any, speciesId: string, now: number): (string?, numb
 	for _, f in SpeciesConfig.ById[speciesId].acceptedFoods do
 		local food = FoodConfig.ById[f]
 		local node = food and food.gardenNodeId
-		if node then
+		if node and SanctuaryStats.gardenNodeOwned(p, node) then
 			local wait = math.max(0, (p.garden[node] or 0) - now)
 			if wait < bestWait then
 				best, bestWait = node, wait
@@ -121,7 +122,7 @@ end
 
 local function penWithSpace(p: any): string?
 	for _, penId in PEN_IDS do
-		if #ProfileSchema.penOccupants(p, penId) < GameConfig.Pens.OccupantCapacity then
+		if #ProfileSchema.penOccupants(p, penId) < SanctuaryStats.penCapacity(p, penId) then
 			return penId
 		end
 	end
@@ -181,7 +182,7 @@ local function captureObjective(p: any, ctx: Context, reasonPrefix: string?): Ob
 		end
 		return {
 			key = "MakeRoomRelease",
-			text = "Backpack and pens are full. Release an animal in its home meadow pocket to make room (its journal entry stays).",
+			text = "Backpack and pens are full. Release an animal in its home pocket to make room (its journal entry stays).",
 			targetKind = "Arch",
 			reason = "BackpackAndPensFull",
 		}
@@ -377,7 +378,7 @@ function Objective.compute(p: any, ctx: Context): Objective?
 	if #carried > 0 and not pen then
 		return {
 			key = "PensFull",
-			text = "Both pens are full. Collect and feed your residents, or take one back to make space.",
+			text = "All your pens are full. Collect and feed your residents, or take one back to make space.",
 			targetKind = "Pen",
 			targetId = PEN_IDS[1],
 			reason = "PensFull",

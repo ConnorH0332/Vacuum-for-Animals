@@ -25,7 +25,7 @@ function PlayerSessionService.Init(d)
 end
 
 local MAX_PENDING_COMMITS = 8
-local DEFINITIVE = { lease_lost = true, stale = true, corrupt = true }
+local DEFINITIVE = { lease_lost = true, stale = true, corrupt = true, commit_conflict = true }
 
 -- Studio tests give a fake session its own isolated store API.
 local function storeSave(s: any, req: any): any
@@ -296,6 +296,7 @@ local function onPlayerAdded(player: Player)
 	deps.StateService.broadcastPlots()
 	deps.HabitatService.reconcile(player)
 	deps.GardenService.refresh(player)
+	deps.SanctuaryService.project(player)
 	deps.AnalyticsService.count("session_ready")
 	-- The welcome is shown by the client once its state is ready and then
 	-- acknowledged with AckWelcome (V11); nothing is pushed here.
@@ -317,6 +318,7 @@ local function onPlayerRemoving(player: Player)
 	if plotId then
 		deps.HabitatService.resetPlotDisplays(plotId)
 		deps.GardenService.resetPlot(plotId)
+		deps.SanctuaryService.resetPlot(plotId)
 	end
 	deps.RateLimiter.clear(player)
 	deps.StateService.remove(player)

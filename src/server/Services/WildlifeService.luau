@@ -17,6 +17,8 @@ local GameConfig = require(Shared.Config.GameConfig)
 local SpeciesConfig = require(Shared.Config.SpeciesConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local CreatureBuilder = require(Shared.CreatureBuilder)
+local RegionConfig = require(Shared.Config.RegionConfig)
+local VariantConfig = require(Shared.Config.VariantConfig)
 
 local WildlifeService = {}
 local deps: any
@@ -26,7 +28,9 @@ local W = GameConfig.Wildlife
 export type Entity = {
 	id: string,
 	speciesId: string,
+	variantId: string,
 	pocketId: string,
+	regionId: string,
 	model: Model,
 	root: BasePart,
 	pos: Vector3, -- floor position
@@ -46,6 +50,11 @@ export type Entity = {
 }
 
 local rng = Random.new()
+-- Variant roll source; tests inject a deterministic function (Studio only).
+local variantRoll: () -> number = function()
+	return rng:NextNumber()
+end
+local migrateAt: { [string]: number } = {}
 local entities: { [string]: Entity } = {}
 local pocketActive: { [string]: number } = {}
 local pocketPending: { [string]: { number } } = {}
@@ -96,21 +105,41 @@ local function occupiedPositions(): { Vector3 }
 	return out
 end
 
-function WildlifeService.spawnAt(speciesId: string, pocketId: string, floorPos: Vector3, noCaptureFor: number?): Entity?
+local function regionActive(regionId: string): number
+	local n = 0
+	local r = RegionConfig.ById[regionId]
+	if r then
+		for _, pid in r.pockets do
+			n += pocketActive[pid] or 0
+		end
+	end
+	return n
+end
+
+function WildlifeService.spawnAt(speciesId: string, pocketId: string, floorPos: Vector3, noCaptureFor: number?, variantId: string?): Entity?
 	if totalActive() >= W.GlobalCap then
 		return nil
 	end
+	local regionId = RegionConfig.PocketRegion[pocketId] or "meadow"
+	local region = RegionConfig.ById[regionId]
+	if region and regionActive(regionId) >= region.wildCap then
+		return nil
+	end
+	local vid = variantId or "normal"
 	nextId += 1
 	local id = "w" .. nextId
-	local model = CreatureBuilder.build(speciesId)
+	local model = CreatureBuilder.build(speciesId, vid)
 	model.Name = speciesId .. "_" .. id
 	model:SetAttribute("EntityId", id)
 	model:SetAttribute("SpeciesId", speciesId)
+	model:SetAttribute("VariantId", vid)
 	model:SetAttribute("Wild", true)
 	local e: Entity = {
 		id = id,
 		speciesId = speciesId,
+		variantId = vid,
 		pocketId = pocketId,
+		regionId = regionId,
 		model = model,
 		root = model.PrimaryPart :: BasePart,
 		pos = floorPos,
@@ -157,7 +186,10 @@ local function trySpawnInPocket(pocket: ZoneConfig.Pocket, initial: boolean): bo
 	if not pos then
 		return false
 	end
-	return WildlifeService.spawnAt(pickSpecies(pocket), pocket.id, pos) ~= nil
+	-- Exactly one variant roll per natural spawn (server RNG).
+	local regionId = RegionConfig.PocketRegion[pocket.id] or "meadow"
+	local vid = VariantConfig.rollFor(regionId, variantRoll())
+	return WildlifeService.spawnAt(pickSpecies(pocket), pocket.id, pos, nil, vid) ~= nil
 end
 
 local function scheduleVacancy(pocketId: string)
@@ -225,7 +257,7 @@ function WildlifeService.releaseReservation(e: Entity)
 	e.reservedBy = nil
 	e.sessionId = nil
 	local f = deps.ZoneService.floorAt(e.pos.X, e.pos.Z, e.pos.Y + 10)
-	if f and deps.ZoneService.isWalkable(f) and deps.ZoneService.inMeadow(f.position) then
+	if f and deps.ZoneService.isWalkable(f) and deps.ZoneService.inRegion(f.position, e.regionId) then
 		e.pos = f.position
 	elseif e.captureStart then
 		e.pos = e.captureStart
@@ -274,7 +306,7 @@ end
 local function validStep(e: Entity, nextXZ: Vector3): Vector3?
 	local pocket = ZoneConfig.PocketById[e.pocketId]
 	local padded = pocket.size + Vector3.new(16, 0, 16)
-	if not ZoneConfig.inBox(nextXZ, pocket.center, padded) or not deps.ZoneService.inMeadow(nextXZ) then
+	if not ZoneConfig.inBox(nextXZ, pocket.center, padded) or not deps.ZoneService.inRegion(Vector3.new(nextXZ.X, e.pos.Y + 1, nextXZ.Z), e.regionId) then
 		return nil
 	end
 	local f = deps.ZoneService.floorAt(nextXZ.X, nextXZ.Z, e.pos.Y + 6)
@@ -396,7 +428,7 @@ local function tickEntity(e: Entity, dt: number, now: number)
 		end
 	end
 	-- Out-of-bounds safety: return orphaned creatures to their pocket floor.
-	if not deps.ZoneService.inMeadow(e.pos) then
+	if not deps.ZoneService.inRegion(e.pos + Vector3.new(0, 1, 0), e.regionId) then
 		local pocket = ZoneConfig.PocketById[e.pocketId]
 		local f = deps.ZoneService.floorAt(pocket.center.X, pocket.center.Z)
 		if f then
@@ -438,6 +470,7 @@ function WildlifeService.Start()
 	for _, pocket in ZoneConfig.Pockets do
 		pocketActive[pocket.id] = 0
 		pocketPending[pocket.id] = {}
+		migrateAt[pocket.id] = os.clock() + rng:NextNumber(W.MigrationMin, W.MigrationMax)
 		for _ = 1, pocket.targetCount do
 			if not trySpawnInPocket(pocket, true) then
 				scheduleVacancy(pocket.id)
@@ -483,12 +516,50 @@ function WildlifeService.Start()
 			for _ = 1, missing do
 				scheduleVacancy(pocket.id)
 			end
+			-- Natural migration (release recovery, Phase 2).
+			if now >= (migrateAt[pocket.id] or 0) then
+				migrateAt[pocket.id] = now + rng:NextNumber(W.MigrationMin, W.MigrationMax)
+				WildlifeService.migrateOne(pocket.id)
+			end
 		end
 	end)
 end
 
--- Spawns one released animal near a point inside its home pocket.
-function WildlifeService.spawnReleased(speciesId: string, pocketId: string, near: Vector3): (Entity?, string?)
+-- One ordinary wild animal of a FULL pocket wanders off, opening a short
+-- vacancy window (MigrationVacancySeconds) that a release can fill before the
+-- normal respawn. Never a reserved, protected, capturing or rare animal, and
+-- never while a player is close to it. At most one window per pocket.
+function WildlifeService.migrateOne(pocketId: string): boolean
+	local pocket = ZoneConfig.PocketById[pocketId]
+	if not pocket or (pocketActive[pocketId] or 0) < pocket.targetCount or #(pocketPending[pocketId] or {}) > 0 then
+		return false
+	end
+	local now = os.clock()
+	local pick: Entity? = nil
+	for _, e in entities do
+		if e.pocketId == pocketId and e.alive and e.reservedBy == nil and e.variantId == "normal" and e.state ~= "Capturing" and now >= e.noCaptureUntil and now >= e.recoverUntil then
+			if not nearestPlayer(e.pos, W.MigrationPlayerClearance) then
+				if not pick or e.id < pick.id then
+					pick = e
+				end
+			end
+		end
+	end
+	if not pick then
+		return false
+	end
+	removeEntity(pick, false)
+	local list = pocketPending[pocketId]
+	table.insert(list, now + W.MigrationVacancySeconds)
+	if statusFolder then
+		statusFolder:SetAttribute(pocketId .. "VacancyUntil", workspace:GetServerTimeNow() + W.MigrationVacancySeconds)
+	end
+	return true
+end
+
+-- Spawns one released animal near a point inside its home pocket. The same
+-- cosmetic variant is kept, and nobody can capture it for ProtectSeconds.
+function WildlifeService.spawnReleased(speciesId: string, pocketId: string, near: Vector3, variantId: string?): (Entity?, string?)
 	local pocket = ZoneConfig.PocketById[pocketId]
 	if not pocket then
 		return nil, "PocketFull"
@@ -500,7 +571,7 @@ function WildlifeService.spawnReleased(speciesId: string, pocketId: string, near
 	if not pos then
 		return nil, "NoSafeSpot"
 	end
-	local e = WildlifeService.spawnAt(speciesId, pocketId, pos, 2.5)
+	local e = WildlifeService.spawnAt(speciesId, pocketId, pos, VariantConfig.ProtectSeconds, variantId)
 	if not e then
 		return nil, "PocketFull"
 	end
@@ -510,6 +581,20 @@ function WildlifeService.spawnReleased(speciesId: string, pocketId: string, near
 		table.remove(list, 1)
 	end
 	return e, nil
+end
+
+-- Studio test hooks.
+if RunService:IsStudio() then
+	function WildlifeService._setVariantRoll(fn: (() -> number)?)
+		variantRoll = fn or function()
+			return rng:NextNumber()
+		end
+	end
+	WildlifeService._rollVariantFor = function(pocketId: string): string
+		local regionId = RegionConfig.PocketRegion[pocketId] or "meadow"
+		return VariantConfig.rollFor(regionId, variantRoll())
+	end
+	WildlifeService._regionActive = regionActive
 end
 
 function WildlifeService.destroyEntity(e: Entity)

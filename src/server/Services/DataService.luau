@@ -133,6 +133,60 @@ function DataService.newToken(): string
 	return game.JobId .. ":" .. HttpService:GenerateGUID(false)
 end
 
+-- Canonical, order-independent text for a save snapshot: keys sorted by type
+-- then value, every value type-tagged, numbers at full precision. Two
+-- snapshots with equal content always give the same text whatever the table
+-- iteration order (JSON encoding of Luau tables gives no such guarantee).
+local function canonical(v: any, out: { string })
+	local tv = type(v)
+	if tv == "table" then
+		local keys = {}
+		for k in v do
+			table.insert(keys, k)
+		end
+		table.sort(keys, function(a, b)
+			local ta, tb = type(a), type(b)
+			if ta ~= tb then
+				return ta < tb
+			end
+			return a < b
+		end)
+		table.insert(out, "{")
+		for _, k in keys do
+			canonical(k, out)
+			table.insert(out, "=")
+			canonical(v[k], out)
+			table.insert(out, ";")
+		end
+		table.insert(out, "}")
+	elseif tv == "number" then
+		table.insert(out, "n" .. string.format("%.17g", v))
+	elseif tv == "string" then
+		table.insert(out, "s" .. #v .. ":" .. v)
+	elseif tv == "boolean" then
+		table.insert(out, if v then "T" else "F")
+	else
+		table.insert(out, "?" .. tv)
+	end
+end
+
+-- Content digest of a snapshot: length plus two independent 32-bit hashes
+-- (FNV-1a and a multiplicative hash) of the canonical text.
+local function digestOf(snapshot: any): string
+	local parts = {}
+	canonical(snapshot, parts)
+	local text = table.concat(parts)
+	local h1, h2 = 2166136261, 5381
+	for i = 1, #text do
+		local b = string.byte(text, i)
+		h1 = bit32.bxor(h1, b)
+		h1 = (h1 * 16777619) % 4294967296
+		h2 = (h2 * 33 + b) % 4294967296
+	end
+	return string.format("%d:%08x:%08x", #text, h1, h2)
+end
+DataService.digestOf = digestOf
+
 local function isNonNegInt(v: any): boolean
 	return type(v) == "number" and v == v and v >= 0 and v % 1 == 0 and v < 2 ^ 53
 end
@@ -166,6 +220,9 @@ local function envelopeError(rec: any): string?
 	local lc = rec.lastCommit
 	if lc ~= nil and (type(lc) ~= "table" or type(lc.id) ~= "string" or not isNonNegInt(lc.version)) then
 		return "bad lastCommit"
+	end
+	if lc ~= nil and lc.digest ~= nil and type(lc.digest) ~= "string" then
+		return "bad lastCommit digest"
 	end
 	return nil
 end
@@ -300,6 +357,10 @@ local function saveWith(st: any, userId: number, req: SaveRequest, nowFn: () -> 
 	end
 	-- The lease is judged with the time read inside the transform, so a call
 	-- delayed by the store (or retried by it) uses the current time.
+	-- The digest is computed once, outside the transform, from the immutable
+	-- snapshot this commit id names.
+	local digest = digestOf(req.snapshot)
+	local wantRelease = req.release == true
 	local expires = 0
 	local reason: string? = nil
 	local committed: number? = nil
@@ -320,8 +381,16 @@ local function saveWith(st: any, userId: number, req: SaveRequest, nowFn: () -> 
 			end
 			local lc = old.lastCommit
 			if lc and lc.id == req.commitId then
-				already = true
-				committed = lc.version
+				-- A retry is only an EXACT repeat of the commit that landed: same
+				-- content digest, writer generation, base and release intent.
+				-- Anything else reusing the id is a conflicting write, refused
+				-- without a false success (re-audit item 2).
+				if lc.digest == digest and lc.generation == req.generation and lc.base == req.baseVersion and (lc.release == true) == wantRelease then
+					already = true
+					committed = lc.version
+				else
+					reason = "commit_conflict"
+				end
 				return nil
 			end
 			local lease = old.lease
@@ -346,7 +415,7 @@ local function saveWith(st: any, userId: number, req: SaveRequest, nowFn: () -> 
 				saveVersion = v,
 				generation = old.generation,
 				lease = if req.release then nil else { token = req.token, generation = req.generation, expiresAt = expires },
-				lastCommit = { id = req.commitId, version = v },
+				lastCommit = { id = req.commitId, version = v, digest = digest, generation = req.generation, base = req.baseVersion, release = wantRelease },
 			}
 		end)
 	end)

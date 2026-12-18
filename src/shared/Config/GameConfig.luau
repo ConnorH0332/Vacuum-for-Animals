@@ -11,14 +11,10 @@ local GameConfig = {
 		CoinCap = 1_000_000_000,
 	},
 
-	Storage = {
-		FoodCapacity = 100, -- total food portions across all food types
-		ResourceCapacity = 200, -- total resource units across all resource types
-	},
-
+	-- Storage capacities and pen capacities are derived per profile from
+	-- SanctuaryUpgradeConfig through the shared SanctuaryStats module.
 	Pens = {
-		Ids = { "pen_1", "pen_2" },
-		OccupantCapacity = 3, -- one occupant slot per animal (not weighted)
+		Ids = { "pen_1", "pen_2", "pen_3", "pen_4" },
 	},
 
 	Battery = {
@@ -70,7 +66,7 @@ local GameConfig = {
 		UseProductionStore = false,
 		UseMockStoreInStudio = true, -- Studio play uses an in-memory store (not persistent)
 		KeyPrefix = "player_",
-		SchemaVersion = 1,
+		SchemaVersion = 2, -- Phase 2 profile schema (envelope format is separate)
 		AutosaveInterval = 60,
 		AutosaveJitter = 10,
 		LeaseSeconds = 180,
@@ -90,7 +86,7 @@ local GameConfig = {
 	IdempotencyTtl = 120,
 
 	Wildlife = {
-		GlobalCap = 31,
+		GlobalCap = 68, -- Meadow 31 + Marsh 19 + Highlands 18 (hard cap)
 		TickRate = 15,
 		MinPlayerSpawnDistance = 12,
 		SpawnAttempts = 12,
@@ -101,6 +97,13 @@ local GameConfig = {
 		WanderMax = 18,
 		FleeSeconds = 1.5,
 		StuckSeconds = 3,
+		-- Natural migration (release recovery): a full pocket may let one
+		-- ordinary, unreserved wild animal wander off, opening a short vacancy
+		-- that a release can fill before normal respawn.
+		MigrationMin = 60,
+		MigrationMax = 90,
+		MigrationVacancySeconds = 12,
+		MigrationPlayerClearance = 20,
 	},
 
 	Habitat = {

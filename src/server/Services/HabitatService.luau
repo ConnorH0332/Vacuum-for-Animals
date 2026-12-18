@@ -11,6 +11,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local SpeciesConfig = require(Shared.Config.SpeciesConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local CreatureBuilder = require(Shared.CreatureBuilder)
 
 local HabitatService = {}
@@ -101,7 +102,7 @@ function HabitatService.reconcile(player: Player)
 		if rec.location == "Habitat" and rec.penId then
 			local proj = projs[id]
 			if not proj then
-				local ok, model = pcall(CreatureBuilder.build, rec.speciesId)
+				local ok, model = pcall(CreatureBuilder.build, rec.speciesId, rec.variantId)
 				if ok then
 					model.Name = rec.speciesId .. "_" .. string.sub(id, 1, 6)
 					model:SetAttribute("Wild", false)
@@ -152,6 +153,7 @@ function HabitatService.refreshPlotDisplays(player: Player)
 	for _, penId in GameConfig.Pens.Ids do
 		local n = #ProfileSchema.penOccupants(s.profile, penId)
 		model:SetAttribute("Occupancy_" .. penId, n)
+		model:SetAttribute("Capacity_" .. penId, SanctuaryStats.penCapacity(s.profile, penId))
 	end
 	model:SetAttribute("ReadyCycles", readyCount)
 	model:SetAttribute("ReadyUnits", readyUnits)
@@ -174,6 +176,7 @@ function HabitatService.resetPlotDisplays(plotId: string)
 	end
 	for _, penId in GameConfig.Pens.Ids do
 		model:SetAttribute("Occupancy_" .. penId, 0)
+		model:SetAttribute("Capacity_" .. penId, 0)
 	end
 	model:SetAttribute("ReadyCycles", 0)
 	model:SetAttribute("ReadyUnits", 0)

@@ -17,6 +17,7 @@ local MathUtil = require(Shared.MathUtil)
 local Stats = require(Shared.Stats)
 local Protocol = require(Shared.Protocol)
 local Codes = Protocol.Codes
+local SanctuaryStats = require(Shared.SanctuaryStats)
 
 local Animals = require(script.Parent.Parent.Domain.Animals)
 
@@ -219,7 +220,7 @@ local function commit(player: Player, sess: Session, id: string, t: Target)
 	local e = t.entity
 	local animalId = newAnimalId()
 	local res = deps.TransactionService.run(player, "capture", function(draft, now)
-		return Animals.commitCapture(draft, e.speciesId, animalId, now)
+		return Animals.commitCapture(draft, e.speciesId, animalId, now, e.variantId)
 	end, { critical = true })
 	sess.targets[id] = nil
 	if sess.primaryId == id then
@@ -235,10 +236,15 @@ local function commit(player: Player, sess: Session, id: string, t: Target)
 			animalId = animalId,
 			slots = SpeciesConfig.ById[e.speciesId].packSlots,
 			firstDiscovery = res.details and res.details.firstDiscovery,
+			variantId = e.variantId,
+			firstVariant = res.details and res.details.firstVariant,
 			slotsUsed = s and s.profile and ProfileSchema.backpackSlotsUsed(s.profile),
 		})
 		deps.Remotes.WorldFx:FireAllClients({ kind = "capture", position = t.lastRoot, speciesId = e.speciesId })
-		deps.AnalyticsService.count("capture_succeeded_" .. e.speciesId)
+		deps.AnalyticsService.count("capture_succeeded_" .. e.speciesId .. (if e.variantId ~= "normal" then "_" .. e.variantId else ""))
+		if e.regionId ~= "meadow" then
+			deps.AnalyticsService.first(player, "first_capture_" .. e.regionId .. "_seconds")
+		end
 		deps.AnalyticsService.first(player, "first_capture_seconds")
 		if e.speciesId == "woolbleat" then
 			deps.AnalyticsService.first(player, "first_woolbleat_seconds")
@@ -392,6 +398,9 @@ local function evaluate(player: Player, sess: Session, dt: number)
 			status = Codes.OutOfRange
 		elseif not deps.ZoneService.captureAllowed(e.pos) then
 			status = Codes.SafeZone
+		elseif not SanctuaryStats.regionUnlocked(s.profile, e.regionId) then
+			-- Never across a boundary into a region this player hasn't opened.
+			status = Codes.RegionLocked
 		elseif e.reservedBy ~= nil and e.reservedBy ~= player then
 			status = Codes.Reserved
 		elseif not deps.WildlifeService.capturable(e) then
@@ -421,7 +430,7 @@ local function evaluate(player: Player, sess: Session, dt: number)
 	end)
 	local hover = nil
 	if best then
-		hover = { entityId = best.id, speciesId = best.e.speciesId, status = best.status }
+		hover = { entityId = best.id, speciesId = best.e.speciesId, variantId = best.e.variantId, status = best.status }
 		if best.status ~= Codes.Ok then
 			warnCode = best.status
 		end

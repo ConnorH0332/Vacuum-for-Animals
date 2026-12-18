@@ -57,6 +57,12 @@ local refs = HUD.build(gui, {
 		UIController.toggle("settings")
 	end,
 	onHideTutorial = function()
+		-- The objective card's Hide button acts on whatever the card shows: an
+		-- active independent waypoint (Home / map guide) is cleared without
+		-- touching the saved tutorial-guidance preference.
+		if TutorialController.clearIndependentWaypoint() then
+			return
+		end
 		local p = StateController.profile
 		if p then
 			Net.request("HideTutorial", { hidden = not p.tutorial.guidanceHidden }, function(res)

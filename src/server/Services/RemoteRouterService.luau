@@ -12,6 +12,9 @@ local GameConfig = require(Shared.Config.GameConfig)
 local FoodConfig = require(Shared.Config.FoodConfig)
 local ResourceConfig = require(Shared.Config.ResourceConfig)
 local UpgradeConfig = require(Shared.Config.UpgradeConfig)
+local RegionConfig = require(Shared.Config.RegionConfig)
+local SanctuaryUpgradeConfig = require(Shared.Config.SanctuaryUpgradeConfig)
+local ExpeditionConfig = require(Shared.Config.ExpeditionConfig)
 local MathUtil = require(Shared.MathUtil)
 local Protocol = require(Shared.Protocol)
 local Codes = Protocol.Codes
@@ -88,6 +91,18 @@ for _, t in UpgradeConfig.Tracks do
 	table.insert(trackIds, t.id)
 end
 
+-- Largest resource storage any rank allows (bounds a sell line).
+local MAX_RESOURCE_CAP = 0
+for _, cap in SanctuaryUpgradeConfig.StorageById.resource_storage.capacities do
+	MAX_RESOURCE_CAP = math.max(MAX_RESOURCE_CAP, cap)
+end
+local gatedRegions = {}
+for _, r in RegionConfig.List do
+	if r.gate then
+		table.insert(gatedRegions, r.id)
+	end
+end
+
 local function sellLines(v: any)
 	if type(v) ~= "table" or #v == 0 or #v > #resourceIds then
 		return false, nil
@@ -99,7 +114,7 @@ local function sellLines(v: any)
 			return false, nil
 		end
 		local ok1, rid = oneOf(resourceIds)(line.resourceId)
-		local ok2, qty = int(1, GameConfig.Storage.ResourceCapacity)(line.quantity)
+		local ok2, qty = int(1, MAX_RESOURCE_CAP)(line.quantity)
 		if not ok1 or not ok2 then
 			return false, nil
 		end
@@ -117,9 +132,11 @@ end
 
 local schemas: { [string]: { [string]: (any) -> (boolean, any) } } = {
 	[A.OpenStation] = {
-		station = oneOf({ "workshop", "exchange", "pen", "collector", "garden", "inventory", "journal", "settings" }),
+		station = oneOf({ "workshop", "exchange", "pen", "collector", "garden", "inventory", "journal", "settings", "map", "gate", "trail", "planning", "sanctuary", "board", "expeditions" }),
 		plotId = optional(oneOf(plotIds)),
 		penId = optional(penId),
+		regionId = optional(oneOf(gatedRegions)),
+		stationId = optional(oneOf(RegionConfig.StationIds)),
 	},
 	[A.CloseStation] = {},
 	[A.PlaceAnimal] = { animalId = animalId, penId = penId },
@@ -129,11 +146,11 @@ local schemas: { [string]: { [string]: (any) -> (boolean, any) } } = {
 	[A.FeedAll] = { penId = penId },
 	[A.CollectAnimal] = { animalId = animalId, penId = penId },
 	[A.CollectAll] = {},
-	[A.HarvestFood] = { nodeId = oneOf(FoodConfig.GardenNodeIds) },
+	[A.HarvestFood] = { nodeId = oneOf(FoodConfig.AllGardenNodeIds) },
 	[A.SellSelected] = { lines = sellLines },
 	[A.SellAll] = {},
 	[A.PurchaseUpgrade] = { trackId = oneOf(trackIds), toLevel = int(2, 10) },
-	[A.PurchaseFood] = { quantity = int(1, 10) },
+	[A.PurchaseFood] = { quantity = int(1, 20) },
 	[A.HideTutorial] = { hidden = bool },
 	[A.AckWelcome] = {},
 	[A.UpdateSettings] = {
@@ -142,6 +159,16 @@ local schemas: { [string]: { [string]: (any) -> (boolean, any) } } = {
 		reducedMotion = optional(bool),
 		showHints = optional(bool),
 	},
+	-- Phase 2
+	[A.UnlockRegion] = { regionId = oneOf(gatedRegions) },
+	[A.VisitTrailStation] = { stationId = oneOf(RegionConfig.StationIds) },
+	[A.TravelToStation] = { destinationId = oneOf(RegionConfig.StationIds) },
+	[A.PurchaseSanctuaryUpgrade] = { upgradeId = oneOf(SanctuaryUpgradeConfig.UpgradeIds), toRank = int(1, SanctuaryUpgradeConfig.MaxRank) },
+	[A.HarvestWildFood] = { nodeId = oneOf(FoodConfig.WildNodeIds) },
+	[A.HarvestAllReadyGarden] = {},
+	[A.FeedAllEligiblePlot] = {},
+	[A.MoveAnimal] = { animalId = animalId, sourcePenId = penId, targetPenId = penId },
+	[A.ClaimExpedition] = { goalId = oneOf(ExpeditionConfig.Ids) },
 }
 
 local function validateArgs(action: string, raw: any): (boolean, any)
@@ -153,6 +180,12 @@ local function validateArgs(action: string, raw: any): (boolean, any)
 		return false, nil
 	end
 	local src = raw or {}
+	-- Unknown keys are refused (no arbitrary nested payloads).
+	for key in src do
+		if type(key) ~= "string" or schema[key] == nil then
+			return false, nil
+		end
+	end
 	local clean = {}
 	for key, check in schema do
 		local ok, v = check(src[key])
@@ -197,6 +230,39 @@ local function openStation(player: Player, args: any)
 		local owners = deps.PlotService.publicOwners()
 		details.ownerName = owners[plotId] and owners[plotId].name or nil
 	end
+	if station == "gate" then
+		if not args.regionId then
+			return { success = false, code = Codes.BadRequest }
+		end
+		local c = deps.InteractionService.checkGate(player, args.regionId)
+		if c ~= Codes.Ok then
+			return { success = false, code = c }
+		end
+		details.regionId = args.regionId
+	elseif station == "trail" then
+		local source = deps.TrailTravelService.sourceFor(player)
+		if not source then
+			return { success = false, code = Codes.TooFar }
+		end
+		details.stationId = source
+	elseif station == "planning" then
+		local c = deps.InteractionService.checkPlanning(player, s.plotId or "")
+		if not s.plotId or c ~= Codes.Ok then
+			return { success = false, code = if s.plotId then c else Codes.NoPlot }
+		end
+		details.atTable = true
+	elseif station == "board" then
+		local c = deps.InteractionService.checkHub(player, "board")
+		if c ~= Codes.Ok then
+			return { success = false, code = c }
+		end
+		details.atBoard = true
+	elseif station == "map" or station == "sanctuary" or station == "expeditions" then
+		-- Read-only previews from anywhere; transactions stay station-bound.
+		details.atTable = s.plotId ~= nil and deps.InteractionService.checkPlanning(player, s.plotId) == Codes.Ok
+		details.atBoard = deps.InteractionService.checkHub(player, "board") == Codes.Ok
+		details.stationId = deps.TrailTravelService.sourceFor(player)
+	end
 	details.readOnly = readOnly
 	-- Any modal suspends suction reliably on the server too.
 	s.openStation = station
@@ -234,6 +300,15 @@ function RemoteRouterService.Start()
 		[A.HideTutorial] = d.TutorialService.hide,
 		[A.AckWelcome] = d.TutorialService.ackWelcome,
 		[A.UpdateSettings] = d.TutorialService.updateSettings,
+		[A.UnlockRegion] = d.RegionService.unlock,
+		[A.VisitTrailStation] = d.TrailTravelService.visit,
+		[A.TravelToStation] = d.TrailTravelService.travel,
+		[A.PurchaseSanctuaryUpgrade] = d.SanctuaryService.purchase,
+		[A.HarvestWildFood] = d.GardenService.harvestWild,
+		[A.HarvestAllReadyGarden] = d.SanctuaryService.harvestAllGarden,
+		[A.FeedAllEligiblePlot] = d.SanctuaryService.feedAllPlot,
+		[A.MoveAnimal] = d.SanctuaryService.moveAnimal,
+		[A.ClaimExpedition] = d.ExpeditionService.claim,
 	}
 	local R = d.Remotes
 	R.ActionRequest.OnServerEvent:Connect(function(player, payload)

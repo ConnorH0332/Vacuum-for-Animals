@@ -342,6 +342,43 @@ function Tests.run(deps: any): { Result }
 		local okSave = b.ok and commit(f, "E2", b.generation, b.baseVersion, 4, false)
 		check("V02e", "Delayed acquire: expiry counted from transform time; lease expired during delay is taken over", b.ok and b.expiresAt == after + DataCfg.LeaseSeconds and okSave and okSave.ok == true, string.format("ok=%s exp-now=%s", tostring(b.ok), tostring(b.expiresAt and b.expiresAt - after)))
 	end
+	do -- re-audit 1: exact timeline acquire 1000 (expiry 1180), save asked 1179, transform 1181
+		local f = fixture()
+		f.now = 1000
+		local a = f.api.acquire(f.uid, "R1")
+		f.now = 1179
+		f.store.hook = function()
+			f.now = 1181
+		end
+		local w = f.store.writes
+		local r = commit(f, "R1", a.generation, 0, 50, false, "R1#1")
+		f.store.hook = nil
+		check("V02f", "Save requested at 1179 but applied at 1181 (lease 1180) is refused", a.ok and a.expiresAt == 1180 and not r.ok and r.reason == "lease_lost" and f.store.writes == w and storedCoins(f) == nil, string.format("exp=%s %s writes+%d", tostring(a.expiresAt), tostring(r.reason), f.store.writes - w))
+	end
+	do -- re-audit 2: a reused commit id must carry the identical snapshot
+		local f = fixture()
+		local a = f.api.acquire(f.uid, "C")
+		local first = commit(f, "C", a.generation, 0, 10, false, "C#1")
+		local w = f.store.writes
+		local divergent = commit(f, "C", a.generation, 0, 99, false, "C#1")
+		local releaseFlip = commit(f, "C", a.generation, 0, 10, true, "C#1")
+		check("V02g", "Commit id reused with different coins (10 then 99) is a conflict, not a success", first.ok and not divergent.ok and divergent.reason == "commit_conflict" and not releaseFlip.ok and f.store.writes == w and storedCoins(f) == 10, string.format("%s / %s writes+%d coins=%s", tostring(divergent.reason), tostring(releaseFlip.reason), f.store.writes - w, tostring(storedCoins(f))))
+		-- Exact retry of the same content built with a different key order is
+		-- still recognised (digest is order-independent).
+		local snapA = profileWith(10)
+		local snapB = {}
+		local keys = {}
+		for k in snapA do
+			table.insert(keys, k)
+		end
+		for i = #keys, 1, -1 do
+			snapB[keys[i]] = ProfileSchema.deepCopy(snapA[keys[i]])
+		end
+		local retry = f.api.save(f.uid, { token = "C", generation = a.generation, baseVersion = 0, snapshot = snapB, commitId = "C#1", release = false })
+		check("V02h", "Exact retry (same content, any key order) still reports the earlier success with no write", retry.ok and retry.already == true and retry.version == 1 and f.store.writes == w and DS.digestOf(snapA) == DS.digestOf(snapB), string.format("ok=%s already=%s", tostring(retry.ok), tostring(retry.already)))
+		local other = f.api.save(f.uid, { token = "C", generation = a.generation + 1, baseVersion = 0, snapshot = profileWith(10), commitId = "C#1", release = false })
+		check("V02i", "Same commit id from another generation is refused", not other.ok and other.reason == "commit_conflict" and f.store.writes == w, tostring(other.reason))
+	end
 
 	---------------------------------------------------------------------------
 	-- V03: critical save priority and single finalization

@@ -40,6 +40,16 @@ Protocol.Actions = {
 	HideTutorial = "HideTutorial",
 	AckWelcome = "AckWelcome",
 	UpdateSettings = "UpdateSettings",
+	-- Phase 2
+	UnlockRegion = "UnlockRegion",
+	VisitTrailStation = "VisitTrailStation",
+	TravelToStation = "TravelToStation",
+	PurchaseSanctuaryUpgrade = "PurchaseSanctuaryUpgrade",
+	HarvestWildFood = "HarvestWildFood",
+	HarvestAllReadyGarden = "HarvestAllReadyGarden",
+	FeedAllEligiblePlot = "FeedAllEligiblePlot",
+	MoveAnimal = "MoveAnimal",
+	ClaimExpedition = "ClaimExpedition",
 }
 
 Protocol.Codes = {
@@ -90,6 +100,18 @@ Protocol.Codes = {
 	NotEquipped = "NotEquipped",
 	NoTarget = "NoTarget",
 	SafeZone = "SafeZone",
+	-- Phase 2
+	RegionLocked = "RegionLocked",
+	RegionRequirement = "RegionRequirement",
+	AlreadyUnlocked = "AlreadyUnlocked",
+	StationUndiscovered = "StationUndiscovered",
+	TravelCooldown = "TravelCooldown",
+	InvalidUpgradeRank = "InvalidUpgradeRank",
+	GoalNotReady = "GoalNotReady",
+	GoalClaimed = "GoalClaimed",
+	NotOwned = "NotOwned",
+	SameStation = "SameStation",
+	Protected = "Protected",
 }
 
 Protocol.Messages = {
@@ -103,13 +125,13 @@ Protocol.Messages = {
 	NoPlot = "You don't have a sanctuary yet.",
 	UnknownAnimal = "That animal isn't in your collection.",
 	WrongLocation = "That animal isn't where you expected. Refreshing…",
-	PenFull = "Sanctuary full — free a pen space.",
+	PenFull = "That pen is full. Free a space or expand it.",
 	PenLocked = "That pen isn't unlocked.",
 	CareCycleActive = "Finish or collect this care cycle first.",
 	BackpackFull = "Backpack full / not enough slots.",
 	NotNeedsFeed = "This animal is already fed.",
 	FoodNotAccepted = "This animal doesn't eat that.",
-	NoFood = "You don't have a food this animal eats. Harvest some from your garden!",
+	NoFood = "You don't have a food this animal eats. Harvest some from your garden or the wild!",
 	NotReadyYet = "Not ready yet.",
 	ResourceFull = "Resource storage full. Sell some resources.",
 	NothingReady = "Nothing is ready to collect yet.",
@@ -122,8 +144,8 @@ Protocol.Messages = {
 	MaxLevel = "Already at max level.",
 	LevelMismatch = "That upgrade changed. Refreshing…",
 	RequiresMotor = "Requires a stronger Suction Motor.",
-	ReleaseNotHere = "Release animals in their home meadow pocket.",
-	PocketFull = "That meadow pocket is full right now. Try again soon.",
+	ReleaseNotHere = "Release animals in their home pocket.",
+	PocketFull = "That pocket is full right now. Try again soon.",
 	NoSafeSpot = "No safe spot to release here. Move a little and try again.",
 	InvalidState = "That can't be done right now.",
 	InternalError = "Something went wrong. Please try again.",
@@ -136,7 +158,18 @@ Protocol.Messages = {
 	BatteryLow = "Battery too low. Let it recharge.",
 	NotEquipped = "Equip your vacuum first.",
 	NoTarget = "",
-	SafeZone = "No wild animals in the hub — head to the meadow!",
+	SafeZone = "No wild animals here: head out into the wild!",
+	RegionLocked = "That region isn't open for you yet. Check the gate panel.",
+	RegionRequirement = "This needs a region you haven't opened yet.",
+	AlreadyUnlocked = "You already opened that.",
+	StationUndiscovered = "Visit that trail station on foot first.",
+	TravelCooldown = "The trail station is catching its breath. Try again in a moment.",
+	InvalidUpgradeRank = "That upgrade changed. Refreshing…",
+	GoalNotReady = "That goal isn't complete yet.",
+	GoalClaimed = "You already claimed that reward.",
+	NotOwned = "You haven't built that yet.",
+	SameStation = "You're already at that station.",
+	Protected = "This animal was just released. Give it a moment.",
 }
 
 function Protocol.message(code: string): string

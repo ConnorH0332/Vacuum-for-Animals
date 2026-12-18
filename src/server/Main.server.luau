@@ -17,6 +17,10 @@ local ResourceConfig = require(Shared.Config.ResourceConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local GameConfig = require(Shared.Config.GameConfig)
 local CreatureBuilder = require(Shared.CreatureBuilder)
+local RegionConfig = require(Shared.Config.RegionConfig)
+local VariantConfig = require(Shared.Config.VariantConfig)
+local SanctuaryUpgradeConfig = require(Shared.Config.SanctuaryUpgradeConfig)
+local ExpeditionConfig = require(Shared.Config.ExpeditionConfig)
 
 local Server = script.Parent
 local Services = Server.Services
@@ -37,14 +41,56 @@ local function validateConfig(): { string }
 			check(FoodConfig.ById[f] ~= nil, "species food unknown: " .. s.id .. "/" .. f)
 		end
 		check(ZoneConfig.PocketById[s.pocketId] ~= nil, "species pocket unknown: " .. s.id)
-		local ok, model = pcall(CreatureBuilder.build, s.id)
-		check(ok and model.PrimaryPart ~= nil, "creature model failed: " .. s.id)
-		if ok then
-			model:Destroy()
+		check(RegionConfig.ById[s.regionId] ~= nil, "species region unknown: " .. s.id)
+		check(RegionConfig.PocketRegion[s.pocketId] == s.regionId, "species pocket outside its region: " .. s.id)
+		for _, vid in VariantConfig.allowedFor(s.regionId) do
+			local ok, model = pcall(CreatureBuilder.build, s.id, vid)
+			check(ok and model.PrimaryPart ~= nil, "creature model failed: " .. s.id .. "/" .. vid)
+			if ok then
+				model:Destroy()
+			end
 		end
 	end
+	-- Phase 2 registries: unique ids, every pocket in exactly one region,
+	-- caps add up, stations/gates/forage nodes reference real regions.
+	local regionTotal = 0
+	local seenPocket = {}
+	for _, r in RegionConfig.List do
+		local sum = 0
+		for _, pid in r.pockets do
+			check(ZoneConfig.PocketById[pid] ~= nil, "region pocket unknown: " .. pid)
+			check(not seenPocket[pid], "pocket in two regions: " .. pid)
+			seenPocket[pid] = true
+			sum += ZoneConfig.PocketById[pid] and ZoneConfig.PocketById[pid].targetCount or 0
+		end
+		check(sum <= r.wildCap, "pocket targets exceed region cap: " .. r.id)
+		regionTotal += r.wildCap
+		if r.id ~= RegionConfig.StartingRegion then
+			check(r.gate ~= nil, "region without gate: " .. r.id)
+		end
+	end
+	check(regionTotal <= GameConfig.Wildlife.GlobalCap and GameConfig.Wildlife.GlobalCap == RegionConfig.GlobalWildCap, "region caps exceed global cap")
+	for _, p in ZoneConfig.Pockets do
+		check(seenPocket[p.id] == true, "pocket in no region: " .. p.id)
+	end
+	for _, st in RegionConfig.Stations do
+		check(RegionConfig.ById[st.regionId] ~= nil, "station region unknown: " .. st.id)
+	end
+	for _, n in FoodConfig.WildNodes do
+		check(FoodConfig.ById[n.foodId] ~= nil and RegionConfig.ById[n.regionId] ~= nil, "wild node invalid: " .. n.id)
+	end
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
+		check(FoodConfig.ByGardenNode[nodeId] ~= nil and (ZoneConfig.PlotLayout.Garden :: any)[nodeId] ~= nil, "garden node invalid: " .. nodeId)
+	end
+	for _, penId in GameConfig.Pens.Ids do
+		check(SanctuaryUpgradeConfig.PenById[penId] ~= nil and (ZoneConfig.PlotLayout.Pens :: any)[penId] ~= nil, "pen config missing: " .. penId)
+	end
+	check(ExpeditionConfig.TotalReward == 6450, "expedition total changed: " .. ExpeditionConfig.TotalReward)
 	for _, t in UpgradeConfig.Tracks do
 		check(t.levels[1].cost == 0, "track level 1 must be free: " .. t.id)
+		for _, lv in t.levels do
+			check(lv.requiresRegion == nil or RegionConfig.ById[lv.requiresRegion] ~= nil, "track region unknown: " .. t.id)
+		end
 		for i = 2, #t.levels do
 			check(t.levels[i].cost > 0 and t.levels[i].value > t.levels[i - 1].value, "track not monotonic: " .. t.id)
 		end
@@ -143,6 +189,10 @@ local order = {
 	"EconomyService",
 	"UpgradeService",
 	"TutorialService",
+	"TrailTravelService",
+	"RegionService",
+	"SanctuaryService",
+	"ExpeditionService",
 	"RemoteRouterService",
 	"PlayerSessionService",
 }

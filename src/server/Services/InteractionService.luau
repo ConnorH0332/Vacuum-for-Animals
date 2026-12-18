@@ -6,6 +6,8 @@
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
+local RegionConfig = require(Shared.Config.RegionConfig)
+local FoodConfig = require(Shared.Config.FoodConfig)
 local Codes = require(Shared.Protocol).Codes
 
 local InteractionService = {}
@@ -39,6 +41,8 @@ function InteractionService.hubStationPosition(station: string): Vector3?
 		return ZoneConfig.Hub.workshop.counter
 	elseif station == "exchange" then
 		return ZoneConfig.Hub.exchange.counter
+	elseif station == "board" then
+		return ZoneConfig.Hub.board.counter
 	end
 	return nil
 end
@@ -95,6 +99,74 @@ function InteractionService.checkGarden(player: Player, plotId: string, nodeId: 
 	end
 	local p = deps.PlotService.worldPoint(plotId, localPos)
 	return if flatDist(pos, p) <= RANGE then Codes.Ok else Codes.TooFar
+end
+
+-- Phase 2 -----------------------------------------------------------------
+
+local function near(player: Player, target: Vector3, range: number?, vertical: number?): string
+	local pos = InteractionService.rootPosition(player)
+	if not pos then
+		return Codes.TooFar
+	end
+	if flatDist(pos, target) > (range or RANGE) then
+		return Codes.TooFar
+	end
+	if vertical and math.abs(pos.Y - target.Y) > vertical then
+		return Codes.TooFar
+	end
+	return Codes.Ok
+end
+InteractionService.near = near
+
+-- Sanctuary planning table (own plot only; callers pass the owner's plot).
+function InteractionService.checkPlanning(player: Player, plotId: string): string
+	return near(player, deps.PlotService.worldPoint(plotId, ZoneConfig.PlotLayout.PlanningTable))
+end
+
+-- Garden overview: the garden board or any owned garden bed of the plot.
+function InteractionService.checkGardenArea(player: Player, plotId: string): string
+	if near(player, deps.PlotService.worldPoint(plotId, ZoneConfig.PlotLayout.GardenBoard)) == Codes.Ok then
+		return Codes.Ok
+	end
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
+		local lp = (ZoneConfig.PlotLayout.Garden :: any)[nodeId]
+		if lp and near(player, deps.PlotService.worldPoint(plotId, lp)) == Codes.Ok then
+			return Codes.Ok
+		end
+	end
+	return Codes.TooFar
+end
+
+-- Region gate panel (outside side of the gate).
+function InteractionService.checkGate(player: Player, regionId: string): string
+	local r = RegionConfig.ById[regionId]
+	if not r or not r.gate then
+		return Codes.BadRequest
+	end
+	local pos = InteractionService.rootPosition(player)
+	if not pos then
+		return Codes.TooFar
+	end
+	if flatDist(pos, r.gate.panel) <= RANGE + 4 or flatDist(pos, r.gate.position) <= RANGE + 6 then
+		return Codes.Ok
+	end
+	return Codes.TooFar
+end
+
+function InteractionService.checkTrailStation(player: Player, stationId: string): string
+	local st = RegionConfig.StationById[stationId]
+	if not st then
+		return Codes.BadRequest
+	end
+	return near(player, st.position, st.radius + GameConfig.Interaction.RangeTolerance, 12)
+end
+
+function InteractionService.checkWildNode(player: Player, nodeId: string): string
+	local n = FoodConfig.WildNodeById[nodeId]
+	if not n then
+		return Codes.BadRequest
+	end
+	return near(player, n.position, FoodConfig.WildRange + GameConfig.Interaction.RangeTolerance, 10)
 end
 
 -- Returns the caller's own plot or a NoPlot code.

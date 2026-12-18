@@ -7,6 +7,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 local SpeciesConfig = require(Shared.Config.SpeciesConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local Codes = require(Shared.Protocol).Codes
+local SanctuaryStats = require(Shared.SanctuaryStats)
 
 local Animals = require(script.Parent.Parent.Domain.Animals)
 
@@ -81,11 +82,15 @@ function InventoryService.release(player: Player, args: any)
 		return fail(Codes.CareCycleActive)
 	end
 	local species = SpeciesConfig.ById[rec.speciesId]
-	local pos = deps.InteractionService.rootPosition(player)
-	if not pos or not deps.ZoneService.inMeadow(pos) then
-		return fail(Codes.ReleaseNotHere)
-	end
 	local pocket = ZoneConfig.PocketById[species.pocketId]
+	local pos = deps.InteractionService.rootPosition(player)
+	-- Home region only, and only if this player has it unlocked.
+	if not pos or not deps.ZoneService.inRegion(pos, species.regionId) then
+		return { success = false, code = Codes.ReleaseNotHere, details = { pocket = pocket.displayName, pocketId = pocket.id } }
+	end
+	if not SanctuaryStats.regionUnlocked(s.profile, species.regionId) then
+		return { success = false, code = Codes.RegionLocked, details = { regionId = species.regionId } }
+	end
 	local pad = GameConfig.Interaction.ReleaseNearPocketPadding
 	if not ZoneConfig.inBox(pos, pocket.center, pocket.size + Vector3.new(pad * 2, 0, pad * 2)) then
 		return { success = false, code = Codes.ReleaseNotHere, details = { pocket = pocket.displayName } }
@@ -96,7 +101,7 @@ function InventoryService.release(player: Player, args: any)
 		pos.Y,
 		math.clamp(pos.Z, pocket.center.Z - pocket.size.Z / 2 + 3, pocket.center.Z + pocket.size.Z / 2 - 3)
 	)
-	local entity, why = deps.WildlifeService.spawnReleased(rec.speciesId, pocket.id, near)
+	local entity, why = deps.WildlifeService.spawnReleased(rec.speciesId, pocket.id, near, rec.variantId)
 	if not entity then
 		local r = fail(why or Codes.NoSafeSpot)
 		r.details = { pocket = pocket.displayName, pocketId = pocket.id }

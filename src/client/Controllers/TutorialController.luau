@@ -248,6 +248,17 @@ function TutorialController.toggleHome()
 	UIController.toast("Home marker set: follow the orange beam to your sanctuary entrance.", "info")
 end
 
+-- Clears the independent waypoint shown on the objective card, if any.
+-- Returns true when something was cleared. Tutorial preferences are untouched.
+function TutorialController.clearIndependentWaypoint(): boolean
+	if home.active then
+		home.active = false
+		UIController.toast("Home marker cleared.", "info")
+		return true
+	end
+	return false
+end
+
 function TutorialController.homeActive(): boolean
 	return home.active
 end

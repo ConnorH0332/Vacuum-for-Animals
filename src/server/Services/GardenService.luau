@@ -27,7 +27,7 @@ function GardenService.refresh(player: Player)
 	if not s or not s.plotId then
 		return
 	end
-	for _, nodeId in FoodConfig.GardenNodeIds do
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
 		local m = nodeModel(s.plotId, nodeId)
 		if m then
 			m:SetAttribute("NextReadyAt", s.profile.garden[nodeId] or 0)
@@ -36,7 +36,7 @@ function GardenService.refresh(player: Player)
 end
 
 function GardenService.resetPlot(plotId: string)
-	for _, nodeId in FoodConfig.GardenNodeIds do
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
 		local m = nodeModel(plotId, nodeId)
 		if m then
 			m:SetAttribute("NextReadyAt", 0)
@@ -60,6 +60,34 @@ function GardenService.harvest(player: Player, args: any)
 	if res.success then
 		GardenService.refresh(player)
 		deps.AnalyticsService.count("food_harvested_" .. res.details.foodId, res.details.amount)
+	end
+	return res
+end
+
+-- args: { nodeId } (Phase 2 wild forage). Per player, per logical node; the
+-- public anchor model is shared and never consumed.
+function GardenService.harvestWild(player: Player, args: any)
+	local s = deps.StateService.getReady(player)
+	if not s then
+		return { success = false, code = Codes.NotReady }
+	end
+	local node = FoodConfig.WildNodeById[args.nodeId]
+	if not node then
+		return { success = false, code = Codes.BadRequest }
+	end
+	local near = deps.InteractionService.checkWildNode(player, args.nodeId)
+	if near ~= Codes.Ok then
+		return { success = false, code = near }
+	end
+	local pos = deps.InteractionService.rootPosition(player)
+	if not pos or deps.ZoneService.regionAt(pos) ~= node.regionId then
+		return { success = false, code = Codes.RegionLocked, details = { regionId = node.regionId } }
+	end
+	local res = deps.TransactionService.run(player, "harvestWild", function(draft, now)
+		return Care.harvestWild(draft, args.nodeId, now)
+	end)
+	if res.success then
+		deps.AnalyticsService.count("food_wild_" .. res.details.foodId, res.details.amount)
 	end
 	return res
 end

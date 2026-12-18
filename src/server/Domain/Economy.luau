@@ -9,6 +9,7 @@ local ResourceConfig = require(Shared.Config.ResourceConfig)
 local FoodConfig = require(Shared.Config.FoodConfig)
 local UpgradeConfig = require(Shared.Config.UpgradeConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local MathUtil = require(Shared.MathUtil)
 local Codes = require(Shared.Protocol).Codes
 local Tutorial = require(script.Parent.Tutorial)
@@ -29,7 +30,7 @@ local function applySale(p: any, sold: { [string]: number }): (string, any)
 	if Tutorial.bonusEligible(p) then
 		bonus = GameConfig.Tutorial.BonusCoins
 	end
-	if p.coins + earned + bonus > GameConfig.Wallet.CoinCap then
+	if earned + bonus > GameConfig.Wallet.CoinCap - p.coins then
 		return Codes.CoinCap, nil
 	end
 	for resId, qty in sold do
@@ -86,6 +87,9 @@ function Economy.quoteUpgrade(p: any, trackId: string): (string, any)
 	if nextLv.requiresMotor and p.upgrades.motor < nextLv.requiresMotor then
 		return Codes.RequiresMotor, { requiresMotor = nextLv.requiresMotor }
 	end
+	if nextLv.requiresRegion and not SanctuaryStats.regionUnlocked(p, nextLv.requiresRegion) then
+		return Codes.RegionRequirement, { regionId = nextLv.requiresRegion }
+	end
 	if p.coins < nextLv.cost then
 		return Codes.InsufficientCoins, { cost = nextLv.cost }
 	end
@@ -121,7 +125,7 @@ function Economy.purchaseFood(p: any, quantity: number): (string, any)
 	if p.coins < cost then
 		return Codes.InsufficientCoins, { cost = cost }
 	end
-	if ProfileSchema.foodTotal(p) + quantity > GameConfig.Storage.FoodCapacity then
+	if quantity > SanctuaryStats.freeFood(p) then
 		return Codes.FoodFull, nil
 	end
 	p.coins -= cost

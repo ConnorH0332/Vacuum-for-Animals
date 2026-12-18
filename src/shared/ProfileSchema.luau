@@ -6,8 +6,14 @@
 --  * coins is an integer in [0, CoinCap]
 --  * upgrade levels are integers inside their track; multi-target prereqs hold
 --  * all IDs are known; all amounts are non-negative safe integers
---  * total food <= FoodCapacity, total resources <= ResourceCapacity
---  * weighted backpack slots <= current capacity; each pen <= OccupantCapacity
+--  * total food / resources <= capacity derived from storage rank
+--    (SanctuaryStats); weighted backpack slots <= current capacity; each pen
+--    holds at most its derived resident capacity (0 while locked)
+--  * Phase 2: region flags are a boolean whitelist (meadow always true,
+--    sunstone requires ripplewater); trail flags only for unlocked regions;
+--    sanctuary ranks/greenhouses within config and their region unlocked;
+--    expedition claim flags known ids; journal variant tallies add up to the
+--    species lifetime count and use only variants allowed for the species
 --  * each animal has exactly one location; Habitat requires a known unlocked
 --    pen, Backpack has no pen
 --  * only Habitat animals may be Producing/Ready; NeedsFeed has no pending
@@ -21,8 +27,13 @@ local ResourceConfig = require(Config.ResourceConfig)
 local FoodConfig = require(Config.FoodConfig)
 local UpgradeConfig = require(Config.UpgradeConfig)
 local TutorialConfig = require(Config.TutorialConfig)
+local RegionConfig = require(Config.RegionConfig)
+local SanctuaryUpgradeConfig = require(Config.SanctuaryUpgradeConfig)
+local VariantConfig = require(Config.VariantConfig)
+local ExpeditionConfig = require(Config.ExpeditionConfig)
 local MathUtil = require(script.Parent.MathUtil)
 local Stats = require(script.Parent.Stats)
+local SanctuaryStats = require(script.Parent.SanctuaryStats)
 
 local ProfileSchema = {}
 
@@ -49,12 +60,24 @@ function ProfileSchema.defaults(now: number): any
 		resources[r.id] = 0
 	end
 	local garden = {}
-	for _, nodeId in FoodConfig.GardenNodeIds do
-		garden[nodeId] = 0 -- 0 = ready now
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
+		garden[nodeId] = 0 -- 0 = ready now (greenhouse beds still need ownership)
 	end
 	local pens = {}
-	for _, penId in GameConfig.Pens.Ids do
-		pens[penId] = { unlocked = true }
+	for _, def in SanctuaryUpgradeConfig.Pens do
+		pens[def.id] = { unlocked = def.free, capacityRank = 1 }
+	end
+	local regions = {}
+	for _, r in RegionConfig.List do
+		regions[r.id] = r.id == RegionConfig.StartingRegion
+	end
+	local stations = {}
+	for _, st in RegionConfig.Stations do
+		stations[st.id] = st.id == "hub_station"
+	end
+	local wild = {}
+	for _, id in FoodConfig.WildNodeIds do
+		wild[id] = 0
 	end
 	return {
 		schemaVersion = ProfileSchema.CurrentVersion,
@@ -76,7 +99,20 @@ function ProfileSchema.defaults(now: number): any
 		settings = { sfxVolume = 0.8, musicVolume = 0.5, reducedMotion = false, showHints = true },
 		stats = { createdAt = now },
 		saveVersion = 0,
+		-- Phase 2
+		regions = regions,
+		trailStations = stations,
+		sanctuary = { foodStorageRank = 1, resourceStorageRank = 1, marshGreenhouse = false, highlandGreenhouse = false },
+		wildForage = wild,
+		expedition = { claimed = {}, collectedCycles = 0 },
 	}
+end
+
+-- Builds a journal variant tally for a legacy (Phase 1) entry: every legacy
+-- capture was a normal animal, so normal discovery = first discovery and the
+-- normal tally = lifetime count. Never manufactures a rare discovery.
+local function legacyVariants(j: any): any
+	return { normal = { discoveredAt = j.firstDiscoveredAt, captured = j.lifetimeCaptured } }
 end
 
 -- Sequential migrations: migrations[n] upgrades a version-n profile to n+1.
@@ -85,6 +121,46 @@ local migrations: { [number]: (any) -> any } = {
 	-- [0] covers pre-release dev profiles without schemaVersion.
 	[0] = function(p)
 		p.schemaVersion = 1
+		return p
+	end,
+	-- 1 -> 2 (Phase 2): new region/station/sanctuary/forage/expedition
+	-- records at safe locked defaults; existing pens keep their unlock and get
+	-- capacity rank 1; journal entries gain a normal-variant tally. Nothing
+	-- that exists is changed or removed (coins, animals, pending cycles,
+	-- tutorial, settings, garden cooldowns, resources, gear, lifetime counts).
+	[1] = function(p)
+		local d = ProfileSchema.defaults(0)
+		if type(p.pens) == "table" then
+			for _, rec in p.pens do
+				if type(rec) == "table" and rec.capacityRank == nil then
+					rec.capacityRank = 1
+				end
+			end
+			for id, rec in d.pens do
+				if p.pens[id] == nil then
+					p.pens[id] = rec
+				end
+			end
+		end
+		if type(p.garden) == "table" then
+			for id, t in d.garden do
+				if p.garden[id] == nil then
+					p.garden[id] = t
+				end
+			end
+		end
+		if type(p.journal) == "table" then
+			for _, j in p.journal do
+				if type(j) == "table" and j.variants == nil then
+					j.variants = legacyVariants(j)
+				end
+			end
+		end
+		for _, k in { "regions", "trailStations", "sanctuary", "wildForage", "expedition" } do
+			if p[k] == nil then
+				p[k] = d[k]
+			end
+		end
 		return p
 	end,
 }
@@ -145,7 +221,7 @@ local function fillDefaults(p: any, now: number)
 			p[k] = v
 		end
 	end
-	for _, sub in { "upgrades", "pens", "food", "resources", "garden", "tutorial", "settings" } do
+	for _, sub in { "upgrades", "pens", "food", "resources", "garden", "tutorial", "settings", "regions", "trailStations", "sanctuary", "wildForage", "expedition" } do
 		if type(p[sub]) == "table" then
 			for k, v in d[sub] do
 				if p[sub][k] == nil then
@@ -159,6 +235,16 @@ local function fillDefaults(p: any, now: number)
 	end
 	if type(p.stats) ~= "table" then
 		p.stats = { createdAt = now }
+	end
+	if type(p.pens) == "table" then
+		for _, rec in p.pens do
+			if type(rec) == "table" and rec.capacityRank == nil then
+				rec.capacityRank = 1
+			end
+		end
+	end
+	if type(p.expedition) == "table" and type(p.expedition.claimed) ~= "table" and p.expedition.claimed == nil then
+		p.expedition.claimed = {}
 	end
 	if type(p.animals) == "table" then
 		for _, a in p.animals do
@@ -331,19 +417,125 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 		if req and p.upgrades.motor < req then
 			return false, "upgrade prereq " .. trackId
 		end
+		for l = 2, lv do
+			local rr = track.levels[l].requiresRegion
+			if rr and not SanctuaryStats.regionUnlocked(p, rr) then
+				return false, "upgrade region " .. trackId
+			end
+		end
 	end
 	for k in p.upgrades do
 		if not UpgradeConfig.ById[k] then
 			return false, "unknown upgrade " .. tostring(k)
 		end
 	end
-	-- pens
+	-- regions (boolean whitelist; meadow always open; sunstone needs ripplewater)
+	if type(p.regions) ~= "table" then
+		return false, "regions"
+	end
+	for k, v in p.regions do
+		if not RegionConfig.ById[k] or type(v) ~= "boolean" then
+			return false, "region flag " .. tostring(k)
+		end
+	end
+	if p.regions[RegionConfig.StartingRegion] ~= true then
+		return false, "starting region locked"
+	end
+	if p.regions.sunstone == true and p.regions.ripplewater ~= true then
+		return false, "region order"
+	end
+	-- trail stations: discovered only in unlocked regions; hub always known
+	if type(p.trailStations) ~= "table" then
+		return false, "trailStations"
+	end
+	for k, v in p.trailStations do
+		local st = RegionConfig.StationById[k]
+		if not st or type(v) ~= "boolean" then
+			return false, "station flag " .. tostring(k)
+		end
+		if v and not SanctuaryStats.regionUnlocked(p, st.regionId) then
+			return false, "station in locked region " .. k
+		end
+	end
+	-- sanctuary ranks and greenhouses
+	local sc = p.sanctuary
+	if type(sc) ~= "table" then
+		return false, "sanctuary"
+	end
+	for k in sc do
+		if k ~= "foodStorageRank" and k ~= "resourceStorageRank" and k ~= "marshGreenhouse" and k ~= "highlandGreenhouse" then
+			return false, "sanctuary key " .. tostring(k)
+		end
+	end
+	for storageId, field in SanctuaryStats.StorageField do
+		local def = SanctuaryUpgradeConfig.StorageById[storageId]
+		local r = sc[field]
+		if not MathUtil.isSafeInteger(r) or r < 1 or r > #def.capacities then
+			return false, "storage rank " .. storageId
+		end
+		for rank = 2, r do
+			local req = def.reqs[rank]
+			if req.region and not SanctuaryStats.regionUnlocked(p, req.region) then
+				return false, "storage rank region " .. storageId
+			end
+		end
+	end
+	for gid, field in SanctuaryStats.GreenhouseField do
+		local v = sc[field]
+		if type(v) ~= "boolean" then
+			return false, "greenhouse flag " .. gid
+		end
+		local req = SanctuaryUpgradeConfig.GreenhouseById[gid].req
+		if v and req.region and not SanctuaryStats.regionUnlocked(p, req.region) then
+			return false, "greenhouse region " .. gid
+		end
+	end
+	-- pens: known ids, ranks in range, original pens always unlocked
 	if type(p.pens) ~= "table" then
 		return false, "pens"
 	end
 	for k, v in p.pens do
-		if type(k) ~= "string" or type(v) ~= "table" or type(v.unlocked) ~= "boolean" then
+		local def = SanctuaryUpgradeConfig.PenById[k]
+		if not def or type(v) ~= "table" or type(v.unlocked) ~= "boolean" then
 			return false, "pen record"
+		end
+		if not MathUtil.isSafeInteger(v.capacityRank) or v.capacityRank < 1 or v.capacityRank > #def.capacities then
+			return false, "pen rank " .. k
+		end
+		if def.free and not v.unlocked then
+			return false, "starter pen locked " .. k
+		end
+		if not def.free and v.unlocked and def.unlockReq.region and not SanctuaryStats.regionUnlocked(p, def.unlockReq.region) then
+			return false, "pen region " .. k
+		end
+	end
+	for _, def in SanctuaryUpgradeConfig.Pens do
+		if p.pens[def.id] == nil then
+			return false, "pen missing " .. def.id
+		end
+	end
+	-- wild forage cooldowns
+	if type(p.wildForage) ~= "table" then
+		return false, "wildForage"
+	end
+	for k, t in p.wildForage do
+		if not FoodConfig.WildNodeById[k] or not MathUtil.isFiniteNumber(t) or t < 0 then
+			return false, "wild node " .. tostring(k)
+		end
+	end
+	-- expedition
+	local ex = p.expedition
+	if type(ex) ~= "table" or type(ex.claimed) ~= "table" or not isCount(ex.collectedCycles) or ex.collectedCycles > ExpeditionConfig.CycleCounterCap then
+		return false, "expedition"
+	end
+	for k, v in ex.claimed do
+		if not ExpeditionConfig.ById[k] or v ~= true then
+			return false, "expedition claim " .. tostring(k)
+		end
+	end
+	for k in ex do
+		if k ~= "claimed" and k ~= "collectedCycles" then
+			return false, "expedition key " .. tostring(k)
 		end
 	end
 	-- food / resources
@@ -358,10 +550,10 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 			end
 		end
 	end
-	if ProfileSchema.foodTotal(p) > GameConfig.Storage.FoodCapacity then
+	if ProfileSchema.foodTotal(p) > SanctuaryStats.foodCapacity(p) then
 		return false, "food over capacity"
 	end
-	if ProfileSchema.resourceTotal(p) > GameConfig.Storage.ResourceCapacity then
+	if ProfileSchema.resourceTotal(p) > SanctuaryStats.resourceCapacity(p) then
 		return false, "resources over capacity"
 	end
 	-- garden
@@ -369,7 +561,7 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 		return false, "garden"
 	end
 	for k, t in p.garden do
-		if not FoodConfig.ByGardenNode[k] or not MathUtil.isFiniteNumber(t) or t < 0 then
+		if not FoodConfig.ByGardenNode[k] or not table.find(FoodConfig.AllGardenNodeIds, k) or not MathUtil.isFiniteNumber(t) or t < 0 then
 			return false, "garden node " .. tostring(k)
 		end
 	end
@@ -386,7 +578,7 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 		if not s then
 			return false, "animal species " .. id
 		end
-		if a.variantId ~= "normal" then
+		if type(a.variantId) ~= "string" or not table.find(VariantConfig.allowedFor(s.regionId), a.variantId) then
 			return false, "animal variant " .. id
 		end
 		if not MathUtil.isFiniteNumber(a.acquiredAt) then
@@ -426,8 +618,8 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 			return false, "care state " .. id
 		end
 	end
-	for _, n in penCounts do
-		if n > GameConfig.Pens.OccupantCapacity then
+	for penId, n in penCounts do
+		if n > SanctuaryStats.penCapacity(p, penId) then
 			return false, "pen over capacity"
 		end
 	end
@@ -440,8 +632,23 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 		return false, "journal"
 	end
 	for k, j in p.journal do
-		if not SpeciesConfig.ById[k] or type(j) ~= "table" or not isCount(j.lifetimeCaptured) or not MathUtil.isFiniteNumber(j.firstDiscoveredAt) then
+		local sp = SpeciesConfig.ById[k]
+		if not sp or type(j) ~= "table" or not isCount(j.lifetimeCaptured) or not MathUtil.isFiniteNumber(j.firstDiscoveredAt) then
 			return false, "journal entry " .. tostring(k)
+		end
+		if type(j.variants) ~= "table" then
+			return false, "journal variants " .. k
+		end
+		local allowed = VariantConfig.allowedFor(sp.regionId)
+		local tally = 0
+		for vid, rec in j.variants do
+			if not table.find(allowed, vid) or type(rec) ~= "table" or not MathUtil.isFiniteNumber(rec.discoveredAt) or not isCount(rec.captured) then
+				return false, "journal variant " .. k .. "/" .. tostring(vid)
+			end
+			tally += rec.captured
+		end
+		if tally ~= j.lifetimeCaptured then
+			return false, "journal variant tally " .. k
 		end
 	end
 	-- tutorial
@@ -487,6 +694,11 @@ function ProfileSchema.privateView(p: any): any
 		journal = ProfileSchema.deepCopy(p.journal),
 		tutorial = ProfileSchema.deepCopy(p.tutorial),
 		settings = ProfileSchema.deepCopy(p.settings),
+		regions = ProfileSchema.deepCopy(p.regions),
+		trailStations = ProfileSchema.deepCopy(p.trailStations),
+		sanctuary = ProfileSchema.deepCopy(p.sanctuary),
+		wildForage = ProfileSchema.deepCopy(p.wildForage),
+		expedition = ProfileSchema.deepCopy(p.expedition),
 	}
 end
 

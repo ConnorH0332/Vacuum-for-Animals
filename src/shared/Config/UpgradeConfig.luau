@@ -2,7 +2,7 @@
 -- Upgrade tracks. levels[n].cost is the price to move from level n-1 to n.
 -- Level 1 is free and owned from the start.
 
-export type Level = { cost: number, value: number, requiresMotor: number? }
+export type Level = { cost: number, value: number, requiresMotor: number?, requiresRegion: string? }
 export type Track = {
 	id: string,
 	displayName: string,
@@ -25,8 +25,10 @@ local tracks: { Track } = {
 			{ cost = 100, value = 1.65 },
 			{ cost = 450, value = 2.40 },
 			{ cost = 1200, value = 3.30 },
+			{ cost = 3800, value = 4.30, requiresRegion = "sunstone" },
+			{ cost = 8500, value = 5.40, requiresRegion = "sunstone" },
 		},
-		levelNames = { "Starter", "Turbo", "Industrial", "Amber Coil" },
+		levelNames = { "Starter", "Turbo", "Industrial", "Amber Coil", "Sunstone Drive", "Prism Drive" },
 	},
 	{
 		id = "range",
@@ -39,6 +41,8 @@ local tracks: { Track } = {
 			{ cost = 150, value = 28 },
 			{ cost = 550, value = 34 },
 			{ cost = 1400, value = 42 },
+			{ cost = 3200, value = 48, requiresRegion = "sunstone" },
+			{ cost = 6800, value = 54, requiresRegion = "sunstone" },
 		},
 	},
 	{
@@ -52,6 +56,8 @@ local tracks: { Track } = {
 			{ cost = 200, value = 18 },
 			{ cost = 700, value = 24 },
 			{ cost = 1600, value = 36 },
+			{ cost = 3600, value = 48, requiresRegion = "sunstone" },
+			{ cost = 7200, value = 60, requiresRegion = "sunstone" },
 		},
 	},
 	{
@@ -65,6 +71,8 @@ local tracks: { Track } = {
 			{ cost = 120, value = 130 },
 			{ cost = 500, value = 170 },
 			{ cost = 1300, value = 220 },
+			{ cost = 2800, value = 280, requiresRegion = "sunstone" },
+			{ cost = 6000, value = 360, requiresRegion = "sunstone" },
 		},
 	},
 	{
