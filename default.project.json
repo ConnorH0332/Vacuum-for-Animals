@@ -5,6 +5,9 @@
     "ReplicatedStorage": {
       "Shared": {
         "$path": "src/shared"
+      },
+      "CreatureModels": {
+        "$path": "assets/CreatureModels.rbxmx"
       }
     },
     "ServerScriptService": {

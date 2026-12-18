@@ -3,15 +3,18 @@
 
 Maps folders to Folder instances and *.luau files to scripts:
   X.server.luau -> Script, X.client.luau -> LocalScript, X.luau -> ModuleScript.
+A $path to a .rbxmx model file inlines that model (and its SharedStrings).
 Usage: python3 tools/build_rbxlx.py out.rbxlx
 """
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ref_counter = [0]
+shared_strings = {}
 SERVICES = {"ReplicatedStorage", "ServerScriptService", "StarterPlayer", "StarterPlayerScripts",
             "StarterCharacterScripts", "Workspace", "ServerStorage", "StarterGui", "Lighting", "SoundService"}
 
@@ -34,8 +37,24 @@ def script_item(name, cls, src):
     )
 
 
+def rbxmx_item(path, name=None):
+    root = ET.parse(path).getroot()
+    item = root.find("Item")
+    if name:
+        for c in item.find("Properties"):
+            if c.get("name") == "Name":
+                c.text = name
+    ss = root.find("SharedStrings")
+    if ss is not None:
+        for s in ss:
+            shared_strings[s.get("md5")] = ET.tostring(s, encoding="unicode")
+    return ET.tostring(item, encoding="unicode")
+
+
 def fs_item(path, name=None):
     base = os.path.basename(path)
+    if base.endswith(".rbxmx"):
+        return rbxmx_item(path, name)
     if os.path.isdir(path):
         nm = name or base
         children = "".join(fs_item(os.path.join(path, c)) for c in sorted(os.listdir(path)))
@@ -75,6 +94,7 @@ def main():
         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
         'xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">'
         + body
+        + ("<SharedStrings>" + "".join(shared_strings.values()) + "</SharedStrings>" if shared_strings else "")
         + "</roblox>"
     )
     with open(sys.argv[1], "w", encoding="utf-8") as f:

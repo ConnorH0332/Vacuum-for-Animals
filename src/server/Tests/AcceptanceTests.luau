@@ -13,6 +13,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local FoodConfig = require(Shared.Config.FoodConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local Stats = require(Shared.Stats)
 local Codes = require(Shared.Protocol).Codes
 
@@ -214,7 +215,7 @@ function Tests.domain(): { Result }
 				return Care.feed(d, id, "pen_1", nil, T0)
 			end)
 		end
-		p.resources.wool_bundle = GameConfig.Storage.ResourceCapacity - 3
+		p.resources.wool_bundle = SanctuaryStats.resourceCapacity(p) - 3
 		local c, d, p2 = tx(p, function(dr)
 			return Care.collectAll(dr, T0 + 30)
 		end)
@@ -240,7 +241,7 @@ function Tests.domain(): { Result }
 			return Care.harvest(d, "carrot_node", T0 + 45)
 		end)
 		local full = ProfileSchema.deepCopy(fresh())
-		full.food.feed_sack = GameConfig.Storage.FoodCapacity - ProfileSchema.foodTotal(full) - 1
+		full.food.feed_sack = SanctuaryStats.foodCapacity(full) - ProfileSchema.foodTotal(full) - 1
 		local h4, d4 = tx(full, function(d)
 			return Care.harvest(d, "grain_node", T0)
 		end)

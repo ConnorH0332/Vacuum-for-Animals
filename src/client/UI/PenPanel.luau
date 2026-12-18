@@ -13,6 +13,7 @@ local ResourceConfig = require(Shared.Config.ResourceConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local GameConfig = require(Shared.Config.GameConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local MathUtil = require(Shared.MathUtil)
 local Protocol = require(Shared.Protocol)
 
@@ -167,7 +168,7 @@ return function(deps: any)
 		end
 		local layout = (ZoneConfig.PlotLayout.Pens :: any)[ctx.penId]
 		panel.title.Text = layout.displayName
-		header.Text = string.format("%d/%d animals · Food %d/%d · Resources %d/%d", #ids, GameConfig.Pens.OccupantCapacity, ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity, ProfileSchema.resourceTotal(p), GameConfig.Storage.ResourceCapacity)
+		header.Text = string.format("%d/%d animals · Food %d/%d · Resources %d/%d", #ids, SanctuaryStats.penCapacity(p, ctx.penId), ProfileSchema.foodTotal(p), SanctuaryStats.foodCapacity(p), ProfileSchema.resourceTotal(p), SanctuaryStats.resourceCapacity(p))
 		local anyHungry = false
 		for _, id in ids do
 			if p.animals[id].careState == "NeedsFeed" then
@@ -175,8 +176,8 @@ return function(deps: any)
 			end
 		end
 		Kit.setEnabled(feedAllBtn, anyHungry and not busy)
-		Kit.setEnabled(placeBtn, ProfileSchema.backpackCount(p) > 0 and #ids < GameConfig.Pens.OccupantCapacity and not busy)
-		placeBtn.Text = if #ids >= GameConfig.Pens.OccupantCapacity then "Pen Full" else "Place From Backpack"
+		Kit.setEnabled(placeBtn, ProfileSchema.backpackCount(p) > 0 and #ids < SanctuaryStats.penCapacity(p, ctx.penId) and not busy)
+		placeBtn.Text = if #ids >= SanctuaryStats.penCapacity(p, ctx.penId) then "Pen Full" else "Place From Backpack"
 	end
 
 	local function buildPlace()

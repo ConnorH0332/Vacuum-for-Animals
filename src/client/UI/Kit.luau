@@ -168,7 +168,9 @@ function Kit.creatureViewport(parent: Instance?, speciesId: string, size: UDim2,
 		model:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(200), 0))
 		if silhouette then
 			for _, d in model:GetDescendants() do
-				if d:IsA("BasePart") then
+				if d:IsA("SurfaceAppearance") then
+					d:Destroy()
+				elseif d:IsA("BasePart") then
 					d.Color = Color3.fromRGB(60, 70, 74)
 				end
 			end

@@ -43,6 +43,7 @@ local function validateConfig(): { string }
 		check(ZoneConfig.PocketById[s.pocketId] ~= nil, "species pocket unknown: " .. s.id)
 		check(RegionConfig.ById[s.regionId] ~= nil, "species region unknown: " .. s.id)
 		check(RegionConfig.PocketRegion[s.pocketId] == s.regionId, "species pocket outside its region: " .. s.id)
+		check(CreatureBuilder.template(s.id) ~= nil, "Blender creature template missing: " .. s.id)
 		for _, vid in VariantConfig.allowedFor(s.regionId) do
 			local ok, model = pcall(CreatureBuilder.build, s.id, vid)
 			check(ok and model.PrimaryPart ~= nil, "creature model failed: " .. s.id .. "/" .. vid)

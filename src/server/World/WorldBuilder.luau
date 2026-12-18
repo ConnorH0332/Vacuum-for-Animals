@@ -21,6 +21,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local FoodConfig = require(Shared.Config.FoodConfig)
 local GameConfig = require(Shared.Config.GameConfig)
+local SanctuaryUpgradeConfig = require(Shared.Config.SanctuaryUpgradeConfig)
 
 local WorldBuilder = {}
 
@@ -412,15 +413,20 @@ local function buildPlot(plots: Instance, def: any)
 		return cf * CFrame.new(localPos)
 	end
 	local floorFolder = folder(m, "Floor")
-	part(floorFolder, "PlotFloor", Vector3.new(L.Size.X, 0.4, L.Size.Z), at(Vector3.new(0, 0.1, 0)), C.plotGrass, { material = Enum.Material.Grass })
-	part(floorFolder, "CenterPath", Vector3.new(12, 0.42, L.Size.Z), at(Vector3.new(0, 0.12, 0)), C.path, { material = Enum.Material.Sand })
-	part(floorFolder, "BackPath", Vector3.new(L.Size.X - 8, 0.42, 8), at(Vector3.new(0, 0.12, 30)), C.path, { material = Enum.Material.Sand })
+	-- Phase 2 footprint: local Z -40 (entrance) .. +90 (rear expansion).
+	local fmin, fmax = L.FootprintMin, L.FootprintMax
+	local depth = fmax.Z - fmin.Z
+	local midZ = (fmax.Z + fmin.Z) / 2
+	part(floorFolder, "PlotFloor", Vector3.new(L.Size.X, 0.4, depth), at(Vector3.new(0, 0.1, midZ)), C.plotGrass, { material = Enum.Material.Grass })
+	part(floorFolder, "CenterPath", Vector3.new(12, 0.42, depth), at(Vector3.new(0, 0.12, midZ)), C.path, { material = Enum.Material.Sand })
+	part(floorFolder, "BackPath", Vector3.new(44, 0.42, 8), at(Vector3.new(0, 0.12, 30)), C.path, { material = Enum.Material.Sand })
+	part(floorFolder, "RearPath", Vector3.new(L.Size.X - 8, 0.42, 6), at(Vector3.new(0, 0.12, 85)), C.path, { material = Enum.Material.Sand })
 
 	-- Perimeter fence with a wide entrance gap at local -Z.
 	local fences = folder(m, "Fences")
-	local hx, hz = L.Size.X / 2, L.Size.Z / 2
+	local hx, hz = L.Size.X / 2, -fmin.Z -- hz: entrance edge distance (40)
 	local corners = {
-		Vector3.new(-hx, 0, -hz), Vector3.new(hx, 0, -hz), Vector3.new(hx, 0, hz), Vector3.new(-hx, 0, hz),
+		Vector3.new(-hx, 0, fmin.Z), Vector3.new(hx, 0, fmin.Z), Vector3.new(hx, 0, fmax.Z), Vector3.new(-hx, 0, fmax.Z),
 	}
 	local function w(v: Vector3): Vector3
 		return (cf * CFrame.new(v)).Position
@@ -460,44 +466,79 @@ local function buildPlot(plots: Instance, def: any)
 	local respawn = part(m, "RespawnAnchor", Vector3.new(2, 0.2, 2), at(L.RespawnAnchor), C.teal, { collide = false, query = false, transparency = 1, shadow = false })
 	local _r = respawn
 
-	-- Pens.
+	-- Pens. Every pen keeps its working parts in "Built"; Phase 2 rear pens
+	-- also have a "Locked" construction preview, and every pen has a "Rank2"
+	-- dressing (wide gate arch + pennant) shown after its capacity upgrade.
+	-- SanctuaryService shows exactly one of Built/Locked per owner profile.
 	local pens = folder(m, "Pens")
 	for _, penId in GameConfig.Pens.Ids do
 		local pl = (L.Pens :: any)[penId]
+		local pdef = SanctuaryUpgradeConfig.PenById[penId]
 		local pen = model(pens, penId)
 		pen:SetAttribute("PenId", penId)
+		local built = folder(pen, "Built")
+		local locked = folder(pen, "Locked")
+		local rank2 = folder(pen, "Rank2")
 		local c0, s = pl.center, pl.size
 		local px, pz = s.X / 2, s.Z / 2
 		local gateSide = if pl.gate.X > c0.X then 1 else -1 -- which X edge holds the gate
 		part(floorFolder, "PenFloor_" .. penId, Vector3.new(s.X, 0.44, s.Z), at(c0 + Vector3.new(0, 0.14, 0)), C.grass, { material = Enum.Material.Grass })
+		decor(built, "Stripe", Vector3.new(s.X - 2, 0.1, 1.2), at(c0 + Vector3.new(0, 0.4, -pz + 1.2)), pdef.stripe)
 		local function pw(x: number, z: number): Vector3
 			return w(c0 + Vector3.new(x, 0, z))
 		end
-		fenceLine(pen, pw(-px, -pz), pw(px, -pz), 3.5)
-		fenceLine(pen, pw(-px, pz), pw(px, pz), 3.5)
-		fenceLine(pen, pw(-gateSide * px, -pz), pw(-gateSide * px, pz), 3.5)
+		fenceLine(built, pw(-px, -pz), pw(px, -pz), 3.5)
+		fenceLine(built, pw(-px, pz), pw(px, pz), 3.5)
+		fenceLine(built, pw(-gateSide * px, -pz), pw(-gateSide * px, pz), 3.5)
 		-- Gate side with a broad opening.
-		fenceLine(pen, pw(gateSide * px, -pz), pw(gateSide * px, -4), 3.5)
-		fenceLine(pen, pw(gateSide * px, 4), pw(gateSide * px, pz), 3.5)
+		fenceLine(built, pw(gateSide * px, -pz), pw(gateSide * px, -4), 3.5)
+		fenceLine(built, pw(gateSide * px, 4), pw(gateSide * px, pz), 3.5)
 		for _, z in { -4, 4 } do
-			part(pen, "GatePost", Vector3.new(1, 5, 1), at(c0 + Vector3.new(gateSide * px, 2.5, z)), C.orange)
+			part(built, "GatePost", Vector3.new(1, 5, 1), at(c0 + Vector3.new(gateSide * px, 2.5, z)), pdef.stripe)
 		end
-		-- Pen sign + manage prompt at the gate.
+		-- Pen sign (always visible; text reflects locked / occupancy).
 		local signCF = at(Vector3.new(pl.gate.X + gateSide * 1.5, 4.2, pl.gate.Z - 6)) * CFrame.Angles(0, math.rad(gateSide * 90), 0)
 		part(pen, "SignPost", Vector3.new(0.6, 3.6, 0.6), signCF * CFrame.new(0, -2.7, 0), C.timberDark, { material = Enum.Material.Wood })
-		-- Pen numbers match the guidance text ("Pen 1 (Meadow Pen)").
 		local penNumber = table.find(GameConfig.Pens.Ids, penId) or 0
-		sign(pen, "PenSign", signCF, Vector2.new(5, 1.8), string.format("Pen %d\n%s", penNumber, pl.displayName), "PenLabel", C.timberDark)
-		local gateAnchor = part(pen, "GateAnchor", Vector3.new(1, 1, 1), at(pl.gate + Vector3.new(gateSide * 2, 3, 0)), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
+		local initial = if pdef.free then string.format("Pen %d\n%s", penNumber, pl.displayName) else string.format("Pen %d · %s\nBuild at your planning table", penNumber, pl.displayName)
+		sign(pen, "PenSign", signCF, Vector2.new(5, 1.8), initial, "PenLabel", C.timberDark)
+		local gateAnchor = part(built, "GateAnchor", Vector3.new(1, 1, 1), at(pl.gate + Vector3.new(gateSide * 2, 3, 0)), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
 		prompt(gateAnchor, "pen", "Manage Pen", pl.displayName, { PlotId = def.id, PenId = penId })
 		-- Feeder trough (cosmetic) with a prompt to the same pen manager.
-		local feeder = model(pen, "Feeder")
+		local feeder = model(built, "Feeder")
 		part(feeder, "Trough", Vector3.new(6, 1.4, 2), at(pl.feeder + Vector3.new(0, 0.9, 0)), C.timber, { material = Enum.Material.WoodPlanks })
 		decor(feeder, "Hay", Vector3.new(5.4, 0.4, 1.5), at(pl.feeder + Vector3.new(0, 1.65, 0)), C.paleYellow, nil, Enum.Material.Fabric)
 		for i, x in { -1.8, 0, 1.8 } do
 			decor(feeder, "Bowl" .. i, Vector3.new(0.4, 1.1, 1.1), at(pl.feeder + Vector3.new(x, 1.75, 0)) * CFrame.Angles(0, 0, math.rad(90)), C.teal, Enum.PartType.Cylinder)
 		end
-		prompt(feeder.PrimaryPart or feeder:FindFirstChild("Trough") :: Instance, "pen", "Feed Animals", pl.displayName, { PlotId = def.id, PenId = penId })
+		prompt(feeder:FindFirstChild("Trough") :: Instance, "pen", "Feed Animals", pl.displayName, { PlotId = def.id, PenId = penId })
+		-- Rank 2: covered feeder roof, wide gate arch and a pennant.
+		part(rank2, "FeederRoof", Vector3.new(7, 0.4, 3), at(pl.feeder + Vector3.new(0, 4.2, 0)), pdef.stripe)
+		for _, x in { -3.2, 3.2 } do
+			part(rank2, "FeederRoofPost", Vector3.new(0.4, 3.6, 0.4), at(pl.feeder + Vector3.new(x, 2.2, 0.9)), C.timberDark, { material = Enum.Material.Wood })
+		end
+		part(rank2, "GateArch", Vector3.new(1, 0.8, 10), at(c0 + Vector3.new(gateSide * px, 6, 0)), pdef.stripe)
+		part(rank2, "PennantPole", Vector3.new(0.3, 7, 0.3), at(c0 + Vector3.new(-gateSide * (px - 1), 3.5, -pz + 1)), C.timberDark, { material = Enum.Material.Wood })
+		local flag = wedge(rank2, "Pennant", Vector3.new(0.15, 1.4, 2.4), at(c0 + Vector3.new(-gateSide * (px - 1), 6.2, -pz + 2.3)), pdef.stripe)
+		flag.CanCollide = false
+		-- Locked preview: construction posts, planters and a readable sign.
+		if not pdef.free then
+			for _, cz in { -pz + 1, pz - 1 } do
+				for _, cx in { -px + 1, px - 1 } do
+					part(locked, "StakePost", Vector3.new(0.5, 2.4, 0.5), at(c0 + Vector3.new(cx, 1.2, cz)), C.orange)
+				end
+			end
+			for _, sideZ in { -pz + 1, pz - 1 } do
+				decor(locked, "Tape", Vector3.new(s.X - 2, 0.2, 0.15), at(c0 + Vector3.new(0, 2.1, sideZ)), C.paleYellow)
+			end
+			for i = -1, 1 do
+				part(locked, "Planter", Vector3.new(4, 1, 2.4), at(c0 + Vector3.new(i * 8, 0.5, 4)), C.timber, { material = Enum.Material.WoodPlanks })
+				shrub(locked, w(c0 + Vector3.new(i * 8, 1, 4)), 0.5, if i == 0 then C.lavender else C.paleYellow)
+			end
+			local regionName = if pdef.unlockReq.region == "ripplewater" then "Ripplewater Marsh" else "Sunstone Highlands"
+			sign(locked, "LockedSign", at(c0 + Vector3.new(0, 3.2, -4)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(9, 2.2),
+				string.format("🔒 %s\n%d coins · needs %s", pl.displayName, pdef.unlockCost, regionName), "Label", C.deepTeal)
+		end
 	end
 
 	-- Collector machine (teal/cream, window, tray, ready light).
@@ -526,9 +567,10 @@ local function buildPlot(plots: Instance, def: any)
 	decor(shed, "Charger", Vector3.new(1.4, 2.4, 1), at(sc + Vector3.new(-5, 1.8, 4.5)), C.teal)
 	decor(shed, "ChargerLight", Vector3.new(0.5, 0.5, 0.2), at(sc + Vector3.new(-5, 2.6, 3.95)), Color3.fromRGB(120, 255, 160), nil, Enum.Material.Neon)
 
-	-- Garden beds (five free harvesting plants).
+	-- Garden beds: five free beds + four greenhouse beds (Phase 2). A
+	-- greenhouse bed only works once its greenhouse is owned (server check).
 	local garden = folder(m, "Garden")
-	for _, nodeId in FoodConfig.GardenNodeIds do
+	for _, nodeId in FoodConfig.AllGardenNodeIds do
 		local food = FoodConfig.ByGardenNode[nodeId]
 		local lp = (L.Garden :: any)[nodeId]
 		local node = model(garden, nodeId)
@@ -554,6 +596,24 @@ local function buildPlot(plots: Instance, def: any)
 				decor(plant, "Bush", Vector3.new(1.8, 1.5, 1.8), g * CFrame.new(0, 0.7, 0), C.leafDark, Enum.PartType.Ball)
 				decor(plant, "Berry1", Vector3.new(0.45, 0.45, 0.45), g * CFrame.new(0.5, 1.1, -0.6), food.color, Enum.PartType.Ball)
 				decor(plant, "Berry2", Vector3.new(0.45, 0.45, 0.45), g * CFrame.new(-0.5, 1.2, -0.5), food.color, Enum.PartType.Ball)
+			elseif food.id == "reed_shoot" then
+				for _, x in { -0.25, 0.25 } do
+					decor(plant, "Stem", Vector3.new(0.18, 2.0, 0.18), g * CFrame.new(x, 1.0, 0) * CFrame.Angles(0, 0, math.rad(x * 30)), food.color)
+					decor(plant, "Head", Vector3.new(0.3, 0.7, 0.3), g * CFrame.new(x * 1.4, 2.1, 0), Color3.fromRGB(170, 112, 60), Enum.PartType.Ball)
+				end
+			elseif food.id == "pond_berry" then
+				decor(plant, "Leaf", Vector3.new(1.4, 0.2, 1.0), g * CFrame.new(0, 0.35, 0), C.leaf, Enum.PartType.Ball)
+				decor(plant, "Berry1", Vector3.new(0.6, 0.6, 0.6), g * CFrame.new(0.2, 0.7, -0.1), food.color, Enum.PartType.Ball)
+				decor(plant, "Berry2", Vector3.new(0.5, 0.5, 0.5), g * CFrame.new(-0.3, 0.65, 0.2), food.color, Enum.PartType.Ball)
+			elseif food.id == "sunroot" then
+				decor(plant, "Bulb", Vector3.new(0.8, 0.7, 0.8), g * CFrame.new(0, 0.3, 0), food.color, Enum.PartType.Ball)
+				decor(plant, "Curl", Vector3.new(0.2, 0.9, 0.5), g * CFrame.new(0, 1.0, 0) * CFrame.Angles(math.rad(25), 0, 0), C.leaf, Enum.PartType.Ball)
+			elseif food.id == "stoneleaf" then
+				for j = 0, 2 do
+					local a = j * math.pi * 2 / 3
+					decor(plant, "Leaf", Vector3.new(0.5, 0.2, 0.9), g * CFrame.new(math.cos(a) * 0.35, 0.45, math.sin(a) * 0.35) * CFrame.Angles(0, -a, math.rad(15)), food.color, Enum.PartType.Ball)
+					decor(plant, "Vein", Vector3.new(0.08, 0.22, 0.7), g * CFrame.new(math.cos(a) * 0.35, 0.5, math.sin(a) * 0.35) * CFrame.Angles(0, -a, math.rad(15)), C.cream)
+				end
 			else
 				for j = 0, 3 do
 					local a = j * math.pi / 2
@@ -561,6 +621,10 @@ local function buildPlot(plots: Instance, def: any)
 				end
 				decor(plant, "Stem", Vector3.new(0.12, 0.6, 0.12), g * CFrame.new(0, 0.3, 0), C.leafDark)
 			end
+		end
+		local gh = FoodConfig.NodeGreenhouse[nodeId]
+		if gh then
+			node:SetAttribute("Greenhouse", gh)
 		end
 		local anchor = part(node, "Anchor", Vector3.new(1, 1, 1), at(lp + Vector3.new(0, 3, 0)), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
 		prompt(anchor, "garden", "Harvest " .. food.displayName, "Garden", { PlotId = def.id, NodeId = nodeId })
@@ -575,8 +639,61 @@ local function buildPlot(plots: Instance, def: any)
 			shrub(d, w(Vector3.new(x, 0, -hz + 3)), 0.6, if i % 2 == 0 then C.lavender else C.paleYellow)
 		end
 	end
-	-- Reserved rear footprint for future modules (visibly empty pad).
-	part(floorFolder, "FuturePad", Vector3.new(20, 0.44, 6), at(Vector3.new(34, 0.14, 33)), C.plazaDark, { material = Enum.Material.Slate })
+	-- Phase 2 modules: planning table, garden board, greenhouses, storage.
+	local modules = folder(m, "Modules")
+	local pt = model(modules, "PlanningTable")
+	local ptc = at(L.PlanningTable)
+	part(pt, "Desk", Vector3.new(6, 0.5, 3), ptc * CFrame.new(0, 2.6, 0), C.timber, { material = Enum.Material.WoodPlanks })
+	for _, x in { -2.6, 2.6 } do
+		for _, z in { -1.2, 1.2 } do
+			part(pt, "Leg", Vector3.new(0.4, 2.4, 0.4), ptc * CFrame.new(x, 1.2, z), C.timberDark, { material = Enum.Material.Wood })
+		end
+	end
+	decor(pt, "Blueprint", Vector3.new(4.4, 0.06, 2.2), ptc * CFrame.new(0, 2.9, 0), Color3.fromRGB(120, 170, 220))
+	sign(pt, "PlanningSign", ptc * CFrame.new(0, 5.2, 1.4) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(6, 1.4), "Sanctuary Planner", "Label", C.deepTeal)
+	part(pt, "SignPost", Vector3.new(0.4, 2.6, 0.4), ptc * CFrame.new(0, 3.8, 1.4), C.timberDark, { material = Enum.Material.Wood })
+	local ptAnchor = part(pt, "Anchor", Vector3.new(1, 1, 1), ptc * CFrame.new(0, 3, -2), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
+	prompt(ptAnchor, "planning", "Plan Sanctuary", "Planning Table", { PlotId = def.id })
+	local gb = model(modules, "GardenBoard")
+	local gbc = at(L.GardenBoard)
+	part(gb, "Post", Vector3.new(0.5, 4, 0.5), gbc * CFrame.new(0, 2, 0), C.timberDark, { material = Enum.Material.Wood })
+	sign(gb, "GardenSign", gbc * CFrame.new(0, 3.8, -0.3) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(4.4, 1.2), "Harvest All", "Label", C.forest)
+	local gbAnchor = part(gb, "Anchor", Vector3.new(1, 1, 1), gbc * CFrame.new(0, 3, -1.5), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
+	prompt(gbAnchor, "gardenall", "Harvest All Ready", "Garden", { PlotId = def.id })
+	for _, gdef in SanctuaryUpgradeConfig.Greenhouses do
+		local gl = (L.Greenhouses :: any)[gdef.id]
+		local gm = model(modules, gdef.id)
+		gm:SetAttribute("UpgradeId", gdef.id)
+		local builtF = folder(gm, "Built")
+		local lockedF = folder(gm, "Locked")
+		local gc = gl.center
+		local hx2, hz2 = gl.size.X / 2, gl.size.Z / 2
+		for _, cx in { -hx2, hx2 } do
+			for _, cz in { -hz2, hz2 } do
+				part(builtF, "Post", Vector3.new(0.6, 7, 0.6), at(gc + Vector3.new(cx, 3.5, cz)), C.cream)
+			end
+		end
+		part(builtF, "GlassRoof", Vector3.new(gl.size.X + 1, 0.3, gl.size.Z + 1), at(gc + Vector3.new(0, 7.2, 0)), Color3.fromRGB(200, 236, 236), { material = Enum.Material.Glass, transparency = 0.55, collide = false })
+		part(builtF, "RoofBeam", Vector3.new(gl.size.X + 1, 0.5, 0.5), at(gc + Vector3.new(0, 7.5, 0)), C.teal)
+		sign(builtF, "GreenhouseSign", at(gc + Vector3.new(0, 6, -hz2 - 0.2)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(9, 1.4), gdef.displayName, "Label", C.forest)
+		for _, cx in { -hx2, hx2 } do
+			part(lockedF, "StakePost", Vector3.new(0.5, 2.4, 0.5), at(gc + Vector3.new(cx, 1.2, -hz2)), C.orange)
+		end
+		decor(lockedF, "Tape", Vector3.new(gl.size.X, 0.2, 0.15), at(gc + Vector3.new(0, 2.1, -hz2)), C.paleYellow)
+		local regionName = if gdef.req.region == "ripplewater" then "Ripplewater Marsh" else "Sunstone Highlands"
+		sign(lockedF, "LockedSign", at(gc + Vector3.new(0, 3.4, -hz2 - 0.3)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(9, 2), string.format("🔒 %s\n%d coins · needs %s", gdef.displayName, gdef.cost, regionName), "Label", C.deepTeal)
+	end
+	for i, sdef in SanctuaryUpgradeConfig.Storage do
+		local sm = model(modules, sdef.id)
+		local base0 = at(Vector3.new(if i == 1 then -8 else 8, 0, 86))
+		local r2 = folder(sm, "Rank2")
+		local r3 = folder(sm, "Rank3")
+		local col0 = if sdef.kind == "food" then Color3.fromRGB(200, 150, 90) else Color3.fromRGB(110, 150, 190)
+		part(sm, "Crate", Vector3.new(3, 3, 3), base0 * CFrame.new(0, 1.5, 0), col0, { material = Enum.Material.WoodPlanks })
+		part(r2, "Crate2", Vector3.new(3, 3, 3), base0 * CFrame.new(if i == 1 then -3.4 else 3.4, 1.5, 0), col0, { material = Enum.Material.WoodPlanks })
+		part(r3, "Crate3", Vector3.new(3, 3, 3), base0 * CFrame.new(if i == 1 then -1.7 else 1.7, 4.5, 0), col0, { material = Enum.Material.WoodPlanks })
+		sign(sm, "StorageSign", base0 * CFrame.new(0, 3.6, -1.6) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(4.6, 1), sdef.displayName, "Label", C.timberDark)
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -677,19 +794,6 @@ local function buildMeadow(world: Instance)
 		decor(mill, "Blade" .. i, Vector3.new(1.6, 9, 0.3), hubCF * CFrame.Angles(0, 0, i * math.pi / 2 + 0.3) * CFrame.new(0, 4.6, -0.4), C.cream, nil, Enum.Material.Fabric)
 	end
 	mill:SetAttribute("Landmark", "Windmill")
-
-	-- Expansion gate (locked, informational only).
-	local g = ZoneConfig.ExpansionGate
-	local gate = model(landmarks, "ExpansionGate")
-	local gcf = CFrame.lookAt(g.position, g.position + g.facing)
-	for _, x in { -7, 7 } do
-		part(gate, "GateRock", Vector3.new(6, 14, 6), gcf * CFrame.new(x * 1.2, 7, 0), C.rock, { material = Enum.Material.Slate })
-	end
-	part(gate, "GateDoors", Vector3.new(10, 11, 1.2), gcf * CFrame.new(0, 5.5, 0), C.timberDark, { material = Enum.Material.WoodPlanks })
-	decor(gate, "Lock", Vector3.new(1.6, 2, 0.6), gcf * CFrame.new(0, 6, -0.9), C.brass, nil, Enum.Material.Metal)
-	sign(gate, "GateSign", gcf * CFrame.new(0, 13, -0.8) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(11, 2.4), "🔒 FUTURE BIOME", "Label", C.timberDark)
-	local ga = part(gate, "Anchor", Vector3.new(1, 1, 1), gcf * CFrame.new(0, 4, -3), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
-	prompt(ga, "expansion", "Inspect", "Future Biome")
 
 	-- Trees, rocks and invisible walls around the world edge.
 	local b = ZoneConfig.WorldBounds

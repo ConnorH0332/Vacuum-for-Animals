@@ -9,6 +9,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local FoodConfig = require(Shared.Config.FoodConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local Objective = require(Shared.Objective)
 local Codes = require(Shared.Protocol).Codes
 
@@ -174,7 +175,7 @@ function Tests.run(): { Result }
 		tx(q, function(d)
 			return Care.feed(d, b, "pen_1", nil, T0)
 		end)
-		q.resources.cotton_tuft = GameConfig.Storage.ResourceCapacity
+		q.resources.cotton_tuft = SanctuaryStats.resourceCapacity(q)
 		local o2 = obj(q, T0 + 30)
 		check("G06", "Recovery: no accepted food -> harvest the right garden node; storage full -> sell first", o1.key == "Harvest" and o1.targetId == "grain_node" and o2.key == "SellToMakeRoom" and o2.targetKind == "Exchange", o1.key .. ":" .. tostring(o1.targetId) .. " / " .. o2.key)
 	end

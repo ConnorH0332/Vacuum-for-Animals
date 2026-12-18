@@ -1,7 +1,10 @@
 --!strict
--- Builds original primitive-based creature models from code (no external
--- assets). Shared so the server spawns them and the client can build journal
--- / inventory previews from the same recipe.
+-- Builds creature models. The real models are sculpted in Blender
+-- (tools/blender/creature_specs.py), imported as mesh assets and stored as
+-- templates in ReplicatedStorage.CreatureModels (assets/CreatureModels.rbxmx),
+-- so the server spawns them and the client builds journal / inventory
+-- previews from the same templates. The code recipes below are only a
+-- fallback for a place that lacks the template folder (and are reported).
 --
 -- Model contract (also used by templates swapped in later):
 --   Model "<speciesId>" with PrimaryPart "Root": invisible, anchored, sized to
@@ -11,9 +14,9 @@
 --   are welded to BodyPivot. Welds named Ear*/Tail*/Leg* are wiggled by the
 --   client animator. Visual parts never collide or block queries.
 --
--- Replacement point: to use authored meshes, put a Model named by species ID
--- under ServerStorage.Templates.CreatureModels following the same contract;
--- CreatureBuilder.build prefers a template when one exists (server only).
+-- Templates: Model named by species ID under ReplicatedStorage.CreatureModels
+-- with MeshParts (SurfaceAppearance colour maps) following the same contract.
+-- CreatureBuilder.build prefers a template when one exists.
 
 local SpeciesConfig = require(script.Parent.Config.SpeciesConfig)
 local VariantConfig = require(script.Parent.Config.VariantConfig)
@@ -413,7 +416,13 @@ local function applyVariant(model: Model, variantId: string)
 	end
 	for _, d in model:GetChildren() do
 		if d:IsA("BasePart") and d ~= root and d ~= pivot and not EXCLUDE_TINT[d.Name] and d.Material ~= Enum.Material.Neon then
-			d.Color = d.Color:Lerp(v.tint, v.tintAlpha)
+			local sa = d:FindFirstChildWhichIsA("SurfaceAppearance")
+			if sa then
+				-- Textured Blender meshes: tint the colour map.
+				sa.Color = Color3.new(1, 1, 1):Lerp(v.tint, v.tintAlpha)
+			else
+				d.Color = d.Color:Lerp(v.tint, v.tintAlpha)
+			end
 		end
 	end
 	local env = root.Size
@@ -434,21 +443,44 @@ local function applyVariant(model: Model, variantId: string)
 end
 
 local templateFolder: Instance? = nil
+local templateOverride = false
+local warnedFallback: { [string]: boolean } = {}
 
+-- Tests may point the builder at another folder (or nil to force recipes).
 function CreatureBuilder.setTemplateFolder(folder: Instance?)
 	templateFolder = folder
+	templateOverride = true
+end
+
+local function templates(): Instance?
+	if not templateOverride and templateFolder == nil then
+		templateFolder = script.Parent.Parent:FindFirstChild("CreatureModels")
+	end
+	return templateFolder
+end
+
+function CreatureBuilder.template(speciesId: string): Model?
+	local folder = templates()
+	local tpl = folder and folder:FindFirstChild(speciesId)
+	if tpl and tpl:IsA("Model") and tpl.PrimaryPart then
+		return tpl
+	end
+	return nil
 end
 
 function CreatureBuilder.build(speciesId: string, variantId: string?): Model
 	local species = SpeciesConfig.ById[speciesId]
 	assert(species, "unknown species " .. tostring(speciesId))
-	if templateFolder then
-		local tpl = templateFolder:FindFirstChild(speciesId)
-		if tpl and tpl:IsA("Model") and tpl.PrimaryPart then
-			local c = tpl:Clone()
-			applyVariant(c, variantId or "normal")
-			return c
-		end
+	local tpl = CreatureBuilder.template(speciesId)
+	if tpl then
+		local c = tpl:Clone()
+		c:SetAttribute("SpeciesId", speciesId)
+		applyVariant(c, variantId or "normal")
+		return c
+	end
+	if not templateOverride and not warnedFallback[speciesId] then
+		warnedFallback[speciesId] = true
+		warn("[CreatureBuilder] no Blender template for " .. speciesId .. "; using fallback recipe")
 	end
 	local env = species.envelope
 	local model = Instance.new("Model")

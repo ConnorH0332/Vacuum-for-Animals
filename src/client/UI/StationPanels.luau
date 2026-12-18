@@ -12,6 +12,7 @@ local FoodConfig = require(Shared.Config.FoodConfig)
 local GameConfig = require(Shared.Config.GameConfig)
 local SpeciesConfig = require(Shared.Config.SpeciesConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local MathUtil = require(Shared.MathUtil)
 local Protocol = require(Shared.Protocol)
 
@@ -278,7 +279,7 @@ function StationPanels.workshop(deps: any)
 		})
 		Kit.list(supCol, Enum.FillDirection.Vertical, 2)
 		Kit.autoText(supCol, string.format("Supplies · Universal Feed Sack (%d¢ each)", sack.shopPrice :: number), { Font = Kit.Theme.Font, TextSize = 17, LayoutOrder = 1 })
-		Kit.autoText(supCol, string.format("Every species eats it. You have %d. Food %d/%d.", p.food.feed_sack or 0, ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity), { TextSize = 13, LayoutOrder = 2 })
+		Kit.autoText(supCol, string.format("Every species eats it. You have %d. Food %d/%d.", p.food.feed_sack or 0, ProfileSchema.foodTotal(p), SanctuaryStats.foodCapacity(p)), { TextSize = 13, LayoutOrder = 2 })
 		local btns = Kit.frame(sup, { Size = UDim2.fromOffset(250, 44), BackgroundTransparency = 1, LayoutOrder = 2 })
 		Kit.list(btns, Enum.FillDirection.Horizontal, 6)
 		for i, q in FoodConfig.FeedSackQuantities do
@@ -300,7 +301,7 @@ function StationPanels.workshop(deps: any)
 					api.refresh()
 				end)
 			end)
-			Kit.setEnabled(b, p.coins >= cost and ProfileSchema.foodTotal(p) + q <= GameConfig.Storage.FoodCapacity and not busy)
+			Kit.setEnabled(b, p.coins >= cost and ProfileSchema.foodTotal(p) + q <= SanctuaryStats.foodCapacity(p) and not busy)
 		end
 		walletLabel.Text = "Wallet: " .. MathUtil.formatInt(p.coins) .. " Coins"
 	end
@@ -401,7 +402,7 @@ function StationPanels.collector(deps: any)
 			Kit.text(list, if producing > 0 then string.format("%d animal(s) still producing…", producing) else "Nothing ready. Feed animals at their pen first.", { Size = UDim2.new(1, 0, 0, 30) })
 		end
 		order += 1
-		Kit.text(list, string.format("Resource storage: %d/%d", ProfileSchema.resourceTotal(p), GameConfig.Storage.ResourceCapacity), { Size = UDim2.new(1, 0, 0, 24), LayoutOrder = order, Font = Kit.Theme.BoldFont })
+		Kit.text(list, string.format("Resource storage: %d/%d", ProfileSchema.resourceTotal(p), SanctuaryStats.resourceCapacity(p)), { Size = UDim2.new(1, 0, 0, 24), LayoutOrder = order, Font = Kit.Theme.BoldFont })
 		Kit.setEnabled(collectAll, cycles > 0 and not busy)
 	end
 	function api.open(c: any)

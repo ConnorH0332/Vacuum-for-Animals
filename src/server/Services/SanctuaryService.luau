@@ -215,6 +215,13 @@ function SanctuaryService.moveAnimal(player: Player, args: any)
 	return res
 end
 
+function SanctuaryService.Start()
+	local ZoneConfig = require(Shared.Config.ZoneConfig)
+	for _, def in ZoneConfig.Plots do
+		SanctuaryService.resetPlot(def.id)
+	end
+end
+
 -- Read-only overview numbers (also derivable on the client).
 function SanctuaryService.overview(p: any): any
 	local ready, hungry, producing = 0, 0, 0

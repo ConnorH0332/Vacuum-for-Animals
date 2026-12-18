@@ -11,6 +11,7 @@ local FoodConfig = require(Shared.Config.FoodConfig)
 local ResourceConfig = require(Shared.Config.ResourceConfig)
 local GameConfig = require(Shared.Config.GameConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local SanctuaryStats = require(Shared.SanctuaryStats)
 local Protocol = require(Shared.Protocol)
 local ZoneConfig = require(Shared.Config.ZoneConfig)
 local Objective = require(Shared.Objective)
@@ -80,7 +81,7 @@ return function(deps: any)
 
 	local function freePen(p: any): string?
 		for _, penId in GameConfig.Pens.Ids do
-			if #ProfileSchema.penOccupants(p, penId) < GameConfig.Pens.OccupantCapacity then
+			if #ProfileSchema.penOccupants(p, penId) < SanctuaryStats.penCapacity(p, penId) then
 				return penId
 			end
 		end
@@ -240,9 +241,9 @@ return function(deps: any)
 			end
 		end
 		if kind == "Food" then
-			footerText.Text = string.format("Food storage: %d/%d portions · Harvest free food in your garden.", ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity)
+			footerText.Text = string.format("Food storage: %d/%d portions · Harvest free food in your garden.", ProfileSchema.foodTotal(p), SanctuaryStats.foodCapacity(p))
 		else
-			footerText.Text = string.format("Resource storage: %d/%d units · Sell at the Resource Exchange.", ProfileSchema.resourceTotal(p), GameConfig.Storage.ResourceCapacity)
+			footerText.Text = string.format("Resource storage: %d/%d units · Sell at the Resource Exchange.", ProfileSchema.resourceTotal(p), SanctuaryStats.resourceCapacity(p))
 		end
 	end
 

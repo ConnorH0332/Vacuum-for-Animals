@@ -5,6 +5,7 @@
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local FoodConfig = require(Shared.Config.FoodConfig)
 local Codes = require(Shared.Protocol).Codes
+local SanctuaryStats = require(Shared.SanctuaryStats)
 
 local Care = require(script.Parent.Parent.Domain.Care)
 
@@ -31,6 +32,7 @@ function GardenService.refresh(player: Player)
 		local m = nodeModel(s.plotId, nodeId)
 		if m then
 			m:SetAttribute("NextReadyAt", s.profile.garden[nodeId] or 0)
+			m:SetAttribute("Owned", SanctuaryStats.gardenNodeOwned(s.profile, nodeId))
 		end
 	end
 end
@@ -40,6 +42,7 @@ function GardenService.resetPlot(plotId: string)
 		local m = nodeModel(plotId, nodeId)
 		if m then
 			m:SetAttribute("NextReadyAt", 0)
+			m:SetAttribute("Owned", FoodConfig.NodeGreenhouse[nodeId] == nil)
 		end
 	end
 end
