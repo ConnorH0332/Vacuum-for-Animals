@@ -91,6 +91,7 @@ function WildlifeService.spawnAt(speciesId: string, pocketId: string, floorPos: 
 	local model = CreatureBuilder.build(speciesId)
 	model.Name = speciesId .. "_" .. id
 	model:SetAttribute("EntityId", id)
+	model:SetAttribute("SpeciesId", speciesId)
 	model:SetAttribute("Wild", true)
 	local e: Entity = {
 		id = id,

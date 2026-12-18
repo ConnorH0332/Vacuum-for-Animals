@@ -167,6 +167,26 @@ end
 -- Expose for the guarded Studio test harness only.
 if game:GetService("RunService"):IsStudio() then
 	_G.VacuumDeps = deps
+	-- Studio-only debug bridge for tooling (the plugin VM has its own _G and
+	-- require cache): Invoke(service, method, ...) calls deps[service][method].
+	-- The string "@1" stands for the first player. Never created in live games.
+	local bridge = Instance.new("BindableFunction")
+	bridge.Name = "VacuumDebugBridge"
+	bridge.OnInvoke = function(service: string, method: string, ...)
+		local args = table.pack(...)
+		for i = 1, args.n do
+			if args[i] == "@1" then
+				args[i] = game:GetService("Players"):GetPlayers()[1]
+			end
+		end
+		if service == "profile" then
+			local s = deps.StateService.get(game:GetService("Players"):GetPlayers()[1])
+			return s and s.profile, s and { battery = s.battery, plotId = s.plotId, frozen = s.frozen }
+		end
+		local svc = (deps :: any)[service]
+		return svc[method](table.unpack(args, 1, args.n))
+	end
+	bridge.Parent = game:GetService("ServerStorage")
 end
 
 print("[Boot] Vacuum for Animals! server ready.")
