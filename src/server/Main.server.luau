@@ -179,6 +179,9 @@ if game:GetService("RunService"):IsStudio() then
 				args[i] = game:GetService("Players"):GetPlayers()[1]
 			end
 		end
+		if service == "tests" then
+			return require(script.Parent.Tests.AcceptanceTests).run(deps)
+		end
 		if service == "profile" then
 			local s = deps.StateService.get(game:GetService("Players"):GetPlayers()[1])
 			return s and s.profile, s and { battery = s.battery, plotId = s.plotId, frozen = s.frozen }

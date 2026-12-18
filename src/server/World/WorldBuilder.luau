@@ -439,7 +439,7 @@ local function buildPlot(plots: Instance, def: any)
 		end
 		-- Pen sign + manage prompt at the gate.
 		local signCF = at(Vector3.new(pl.gate.X + gateSide * 1.5, 4.2, pl.gate.Z - 6)) * CFrame.Angles(0, math.rad(gateSide * 90), 0)
-		part(pen, "SignPost", Vector3.new(0.6, 4, 0.6), signCF * CFrame.new(0, -2.2, 0), C.timberDark, { material = Enum.Material.Wood })
+		part(pen, "SignPost", Vector3.new(0.6, 3.6, 0.6), signCF * CFrame.new(0, -2.7, 0), C.timberDark, { material = Enum.Material.Wood })
 		sign(pen, "PenSign", signCF, Vector2.new(5, 1.8), pl.displayName .. "\n0/3 animals", "PenLabel", C.timberDark)
 		local gateAnchor = part(pen, "GateAnchor", Vector3.new(1, 1, 1), at(pl.gate + Vector3.new(gateSide * 2, 3, 0)), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
 		prompt(gateAnchor, "pen", "Manage Pen", pl.displayName, { PlotId = def.id, PenId = penId })

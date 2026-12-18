@@ -243,7 +243,7 @@ local function badgeFor(m: Model): BillboardGui?
 	end
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "StatusBadge"
-	bb.Size = UDim2.fromOffset(90, 26)
+	bb.Size = UDim2.fromOffset(130, 26)
 	bb.StudsOffsetWorldSpace = Vector3.new(0, pp.Size.Y / 2 + 1.6, 0)
 	bb.AlwaysOnTop = false
 	bb.MaxDistance = 70
@@ -285,7 +285,7 @@ local function updateHabitatBadges(now: number)
 				elseif state == "Ready" or (state == "Producing" and now >= readyAt) then
 					local rid = m:GetAttribute("ResourceId") :: string?
 					local r = rid and ResourceConfig.ById[rid]
-					l.Text = "✓ " .. (if r then r.displayName else "Ready!")
+					l.Text = "✓ " .. (if r then r.pluralName .. " ready" else "Ready!")
 					l.TextColor3 = Color3.fromRGB(46, 140, 80)
 				else
 					l.Text = "⏳ " .. MathUtil.formatSeconds(math.max(0, readyAt - now))

@@ -96,7 +96,8 @@ local function computeAim(): (Vector3, Vector3?)
 end
 
 local function sendBegin()
-	sessionId += 1
+	-- Monotonic across respawns and client restarts (server rejects old ids).
+	sessionId = math.max(sessionId + 1, math.floor(workspace:GetServerTimeNow() * 10) % 2 ^ 40)
 	aimSeq = 0
 	local aim = computeAim()
 	currentAim = aim
@@ -344,9 +345,8 @@ function VacuumController.Start()
 
 		-- Reticle + HUD.
 		local pt = aimScreenPoint()
-		local inset = game:GetService("GuiService"):GetGuiInset()
 		local usePoint = UserInputService.PreferredInput == Enum.PreferredInput.KeyboardAndMouse
-		local screenPos = if usePoint then Vector2.new(pt.X - inset.X, pt.Y - inset.Y) else nil
+		local screenPos = if usePoint then pt else nil
 		if not equipped or UIController.isModalOpen() then
 			HUD.setReticle(false, screenPos, "idle")
 			HUD.setCapture(nil)

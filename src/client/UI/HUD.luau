@@ -141,8 +141,16 @@ function HUD.build(gui: ScreenGui, cb: Callbacks)
 	}, cb.onHideTutorial)
 	refs.objective, refs.objText, refs.hideTutorial = obj, objText, hide
 
-	-- Reticle + capture HUD.
-	local reticle = Kit.frame(gui, {
+	-- Reticle + capture HUD live in their own full-screen layer so they line
+	-- up with raw mouse / viewport coordinates (no inset math).
+	local rgui = Instance.new("ScreenGui")
+	rgui.Name = "VacuumReticle"
+	rgui.ResetOnSpawn = false
+	rgui.IgnoreGuiInset = true
+	rgui.ScreenInsets = Enum.ScreenInsets.None
+	rgui.DisplayOrder = -1
+	rgui.Parent = gui.Parent
+	local reticle = Kit.frame(rgui, {
 		Name = "Reticle",
 		Size = UDim2.fromOffset(28, 28),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -162,7 +170,7 @@ function HUD.build(gui: ScreenGui, cb: Callbacks)
 	Kit.corner(dot, UDim.new(1, 0))
 	refs.reticle, refs.ringStroke, refs.dot = reticle, ringStroke, dot
 
-	local cap = Kit.frame(gui, {
+	local cap = Kit.frame(rgui, {
 		Name = "CaptureHUD",
 		Size = UDim2.fromOffset(260, 74),
 		AnchorPoint = Vector2.new(0.5, 1),

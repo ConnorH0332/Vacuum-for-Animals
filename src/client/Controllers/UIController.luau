@@ -25,6 +25,9 @@ UIController.current = nil :: string?
 local modalChanged = Instance.new("BindableEvent")
 UIController.ModalChanged = modalChanged.Event
 
+local STATIONS = { workshop = true, exchange = true, pen = true, collector = true }
+local openedAt: Vector3? = nil
+
 local toastHolder: Frame
 local bannerLabel: TextLabel
 local bannerFrame: Frame
@@ -53,6 +56,10 @@ function UIController.open(name: string, ctx: any?)
 		UIController.close(true)
 	end
 	UIController.current = name
+	-- Station panels close themselves when the player walks away.
+	local char = Players.LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	openedAt = if STATIONS[name] and root then root.Position else nil
 	modalChanged:Fire(true, name)
 	panel.open(ctx or {})
 	local root = panel.root :: GuiObject?
@@ -242,6 +249,17 @@ function UIController.Init()
 end
 
 function UIController.Start()
+	game:GetService("RunService").Heartbeat:Connect(function()
+		if not openedAt or not UIController.current then
+			return
+		end
+		local char = Players.LocalPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root or (root.Position - openedAt).Magnitude > 16 then
+			openedAt = nil
+			UIController.close()
+		end
+	end)
 	StateController.Notice:Connect(function(p)
 		if p.kind == "loading" then
 			UIController.banner("info", p.text)

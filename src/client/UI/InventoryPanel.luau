@@ -137,7 +137,8 @@ return function(deps: any)
 			order += 1
 			Kit.text(list, "Place animals from your pen's manager at your sanctuary.", { Size = UDim2.new(1, -10, 0, 28), TextSize = 14, LayoutOrder = order, TextColor3 = Col.DeepTeal })
 		end
-		footerText.Text = string.format("Backpack: %d/%d slots · %d animals", State.slotsUsed(), State.capacity(), ProfileSchema.backpackCount(p))
+		local cnt = ProfileSchema.backpackCount(p)
+		footerText.Text = string.format("Backpack: %d/%d slots · %d animal%s", State.slotsUsed(), State.capacity(), cnt, if cnt == 1 then "" else "s")
 	end
 
 	local function buildCounts(kind: string)

@@ -214,7 +214,7 @@ function Kit.panel(parent: Instance, name: string, title: string, size: UDim2): 
 		TextSize = 24,
 		TextColor3 = Col.Cream,
 	})
-	local close = Kit.button(header, "✕", {
+	local close = Kit.button(header, "X", {
 		Size = UDim2.fromOffset(38, 38),
 		Position = UDim2.new(1, -44, 0, 5),
 		BackgroundColor3 = Col.Orange,

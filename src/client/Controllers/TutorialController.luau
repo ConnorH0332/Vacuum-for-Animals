@@ -40,13 +40,10 @@ local function plotDef(): any?
 end
 
 local function firstAnimal(p: any, location: string, needState: string?): any?
-	for _, id in ProfileSchema.sortedIds(p.animals) do
-		local a = p.animals[id]
-		if a.location == location and (needState == nil or a.careState == needState) then
-			return a
-		end
-	end
-	return nil
+	local ids = ProfileSchema.sortedIds(p, function(_id, a)
+		return a.location == location and (needState == nil or a.careState == needState)
+	end)
+	return if ids[1] then p.animals[ids[1]] else nil
 end
 
 local function targetPosition(target: string?): Vector3?

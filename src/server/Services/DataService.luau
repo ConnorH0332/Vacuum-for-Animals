@@ -229,4 +229,10 @@ function DataService.releaseLease(userId: number, token: string)
 	end)
 end
 
+-- Studio-only hooks for the acceptance tests (MockStore never runs live).
+if game:GetService("RunService"):IsStudio() then
+	DataService._tryLoadForTests = tryLoad
+	DataService._mockStore = MockStore
+end
+
 return DataService
