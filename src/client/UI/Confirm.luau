@@ -22,21 +22,29 @@ function Confirm.build(gui: ScreenGui)
 		ZIndex = 40,
 	})
 	root = shade
+	-- Auto-height box that fits narrow screens (V04): body text wraps and
+	-- the buttons share the width.
 	local box = Kit.frame(shade, {
-		Size = UDim2.fromOffset(440, 230),
+		Size = UDim2.new(1, -24, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		ZIndex = 41,
 	})
+	local limit = Instance.new("UISizeConstraint")
+	limit.MaxSize = Vector2.new(460, math.huge)
+	limit.Parent = box
 	Kit.corner(box)
 	Kit.stroke(box, Col.Error, 3)
 	Kit.padding(box, 16)
-	titleLabel = Kit.text(box, "", { Size = UDim2.new(1, 0, 0, 32), Font = Kit.Theme.Font, TextSize = 24, ZIndex = 42 })
-	bodyLabel = Kit.text(box, "", { Size = UDim2.new(1, 0, 0, 100), Position = UDim2.fromOffset(0, 40), TextSize = 16, ZIndex = 42, TextYAlignment = Enum.TextYAlignment.Top })
-	cancelBtn = Kit.button(box, "Cancel", { Size = UDim2.fromOffset(150, 42), Position = UDim2.new(0, 0, 1, -42), BackgroundColor3 = Col.DeepTeal, ZIndex = 42 }, function()
+	Kit.list(box, Enum.FillDirection.Vertical, 10)
+	titleLabel = Kit.autoText(box, "", { Font = Kit.Theme.Font, TextSize = 24, ZIndex = 42, LayoutOrder = 1 })
+	bodyLabel = Kit.autoText(box, "", { TextSize = 16, ZIndex = 42, LayoutOrder = 2, TextYAlignment = Enum.TextYAlignment.Top })
+	local row = Kit.frame(box, { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1, ZIndex = 42, LayoutOrder = 3 })
+	cancelBtn = Kit.button(row, "Cancel", { Size = UDim2.new(0.5, -6, 1, 0), BackgroundColor3 = Col.DeepTeal, ZIndex = 42 }, function()
 		Confirm.hide()
 	end)
-	okBtn = Kit.button(box, "Confirm", { Size = UDim2.fromOffset(150, 42), Position = UDim2.new(1, -150, 1, -42), BackgroundColor3 = Col.Error, ZIndex = 42 }, function()
+	okBtn = Kit.button(row, "Confirm", { Size = UDim2.new(0.5, -6, 1, 0), Position = UDim2.new(0.5, 6, 0, 0), BackgroundColor3 = Col.Error, ZIndex = 42 }, function()
 		local fn = pending
 		Confirm.hide()
 		if fn then

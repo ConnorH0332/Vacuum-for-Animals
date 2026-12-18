@@ -28,6 +28,7 @@ local CUES: { [string]: { id: string, volume: number, pitch: number? } } = {
 }
 
 local group: SoundGroup
+local musicGroup: SoundGroup
 local sounds: { [string]: Sound } = {}
 local lastPlayed: { [string]: number } = {}
 local loop: Sound? = nil
@@ -37,9 +38,34 @@ local function sfxVolume(): number
 	return if p then p.settings.sfxVolume else 0.8
 end
 
+local function musicVolume(): number
+	local p = StateController.profile
+	return if p then p.settings.musicVolume else 0.5
+end
+
+-- Music controls are shown only when a licensed loop is configured (V12).
+function AudioController.hasMusic(): boolean
+	return CUES.music.id ~= ""
+end
+
+-- Separate groups: the SFX setting never changes music and vice versa.
 function AudioController.applySettings()
 	if group then
 		group.Volume = sfxVolume()
+	end
+	if musicGroup then
+		musicGroup.Volume = musicVolume()
+	end
+end
+
+-- Hard stop for loops (cancel, death, modal): no fade tail left playing.
+function AudioController.stopLoops()
+	local s = loop
+	if s then
+		s.Volume = 0
+		if s.IsPlaying then
+			s:Stop()
+		end
 	end
 end
 
@@ -90,14 +116,17 @@ function AudioController.Start()
 	group = Instance.new("SoundGroup")
 	group.Name = "VacuumSfx"
 	group.Parent = SoundService
+	musicGroup = Instance.new("SoundGroup")
+	musicGroup.Name = "VacuumMusic"
+	musicGroup.Parent = SoundService
 	for name, c in CUES do
 		if c.id ~= "" then
 			local s = Instance.new("Sound")
 			s.Name = name
 			s.SoundId = c.id
 			s.Volume = c.volume
-			s.SoundGroup = group
-			s.Looped = name == "motorLoop"
+			s.SoundGroup = if name == "music" then musicGroup else group
+			s.Looped = name == "motorLoop" or name == "music"
 			s.Parent = SoundService
 			sounds[name] = s
 		end

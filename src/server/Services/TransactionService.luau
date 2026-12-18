@@ -47,6 +47,7 @@ function TransactionService.runSession(s: any, label: string, fn: (any, number) 
 		return fail(Codes.NotReady)
 	end
 	if not deps.StateService.canMutate(s) then
+		deps.AnalyticsService.denied(s, label, Codes.Frozen)
 		return fail(Codes.Frozen, nil, s.revision)
 	end
 	local now = os.time()
@@ -66,6 +67,7 @@ function TransactionService.runSession(s: any, label: string, fn: (any, number) 
 		return fail(Codes.InternalError, nil, s.revision)
 	end
 	if code ~= Codes.Ok then
+		deps.AnalyticsService.denied(s, label, tostring(code))
 		return fail(code, details, s.revision)
 	end
 	local valid, err = ProfileSchema.validate(draft)
@@ -79,12 +81,16 @@ function TransactionService.runSession(s: any, label: string, fn: (any, number) 
 		return fail(Codes.Frozen, nil, s.revision)
 	end
 	-- Commit.
+	local prevStep = s.profile.tutorial and s.profile.tutorial.step
 	s.profile = draft
 	s.revision += 1
 	s.dirty = true
 	if opts and opts.critical then
 		s.critical = true
 		s.criticalRevision = s.revision
+	end
+	if draft.tutorial and draft.tutorial.step ~= prevStep then
+		deps.AnalyticsService.tutorialTransition(s, prevStep, draft.tutorial.step)
 	end
 	deps.StateService.sendDelta(s, label)
 	return { success = true, code = Codes.Ok, revision = s.revision, details = details }

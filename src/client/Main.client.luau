@@ -153,14 +153,43 @@ local function refreshInputMode()
 end
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(refreshInputMode)
 StateController.Changed:Connect(refreshInputMode)
-player.CharacterAdded:Connect(function(char)
+local function watchCharacter(char: Model)
 	char.ChildAdded:Connect(refreshInputMode)
 	char.ChildRemoved:Connect(refreshInputMode)
+	local hum = char:WaitForChild("Humanoid", 10) :: Humanoid?
+	if hum then
+		-- V09: death closes any confirm / modal / station and clears focus.
+		hum.Died:Connect(function()
+			Confirm.hide()
+			UIController.resetForDeath()
+		end)
+	end
+end
+player.CharacterAdded:Connect(function(char)
+	-- A new life always starts without a modal (covers resets without Died).
+	Confirm.hide()
+	UIController.resetForDeath()
+	watchCharacter(char)
 end)
 if player.Character then
-	player.Character.ChildAdded:Connect(refreshInputMode)
-	player.Character.ChildRemoved:Connect(refreshInputMode)
+	task.spawn(watchCharacter, player.Character)
 end
 refreshInputMode()
+
+-- V04: responsive HUD on safe-area size, input mode and modal changes.
+local function relayout()
+	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	local modal = UIController.isModalOpen() or Confirm.isOpen()
+	HUD.layout(gui.AbsoluteSize, touch, modal)
+	-- Touch thumbstick / jump would sit on top of a full-screen panel.
+	UserInputService.ModalEnabled = touch and modal and HUD.isCompact()
+	UIController.layoutBanner(HUD.isCompact(), gui.AbsoluteSize)
+end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(relayout)
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(relayout)
+UIController.ModalChanged:Connect(function()
+	task.defer(relayout)
+end)
+relayout()
 
 UIController.banner("info", "Loading your sanctuary…")

@@ -149,6 +149,17 @@ local function sign(parent: Instance, name: string, cf: CFrame, size: Vector2, t
 	return board
 end
 
+-- One-sided sign so arrows always read the right way (V15).
+local function arrowSign(parent: Instance, name: string, cf: CFrame, size: Vector2, text: string, bg: Color3?, fg: Color3?): Part
+	local board = sign(parent, name, cf, size, text, "Label", bg, fg)
+	for _, g in board:GetChildren() do
+		if g:IsA("SurfaceGui") and g.Face == Enum.NormalId.Back then
+			g:Destroy()
+		end
+	end
+	return board
+end
+
 local function prompt(parent: Instance, kind: string, actionText: string, objectText: string, attrs: { [string]: any }?): ProximityPrompt
 	local pp = Instance.new("ProximityPrompt")
 	pp.Name = "Prompt"
@@ -358,6 +369,13 @@ local function buildHub(world: Instance)
 	sign(hub, "MeadowSign", post * CFrame.new(0, 6, 0) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(7, 1.4), "Meadow ↓", "Label", C.forest)
 	sign(hub, "PlotsSign", post * CFrame.new(0, 4.4, 0) * CFrame.Angles(0, math.rad(90), 0), Vector2.new(7, 1.4), "Sanctuaries ↔")
 	sign(hub, "ShopsSign", post * CFrame.new(0, 2.8, 0) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(7, 1.4), "Shops ↑")
+	-- Directional sanctuary signs facing the spawn (V15). Seen from spawn
+	-- (looking +Z), -X is to the right.
+	local dirPost = CFrame.new(Vector3.new(-14, 0, -60))
+	part(blockers, "SignPost", Vector3.new(0.8, 6, 0.8), dirPost * CFrame.new(0, 3, 0), C.timberDark, { material = Enum.Material.Wood })
+	arrowSign(hub, "SanctuaryRightSign", dirPost * CFrame.new(0, 5.2, -0.5), Vector2.new(9, 1.4), "Sanctuaries 1 & 3 →", C.deepTeal)
+	arrowSign(hub, "SanctuaryLeftSign", dirPost * CFrame.new(0, 3.6, -0.5), Vector2.new(9, 1.4), "← Sanctuaries 2 & 4", C.deepTeal)
+	arrowSign(hub, "MeadowAheadSign", dirPost * CFrame.new(0, 2.0, -0.5), Vector2.new(9, 1.4), "↑ Meadow (ahead)", C.forest)
 	-- Planters around the plaza.
 	for i = 0, 7 do
 		local a = i / 8 * math.pi * 2 + math.pi / 8
@@ -383,6 +401,13 @@ local function buildPlot(plots: Instance, def: any)
 	local m = model(plots, def.id)
 	m:SetAttribute("PlotId", def.id)
 	m:SetAttribute("OwnerUserId", 0)
+	local plotNumber = 0
+	for i, d in ZoneConfig.Plots do
+		if d.id == def.id then
+			plotNumber = i
+		end
+	end
+	m:SetAttribute("PlotNumber", plotNumber)
 	local function at(localPos: Vector3): CFrame
 		return cf * CFrame.new(localPos)
 	end
@@ -415,6 +440,23 @@ local function buildPlot(plots: Instance, def: any)
 	local ownerSign = sign(arch, "OwnerSign", at(Vector3.new(0, 13.2, -hz)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(15, 2.8), "Available Sanctuary", "OwnerLabel", C.deepTeal)
 	local _ = ownerSign
 	sign(arch, "StatusSign", at(Vector3.new(0, 9.6, -hz - 0.3)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(6, 1.2), "Open", "StatusLabel", C.cream, Color3.fromRGB(41, 54, 58))
+	-- Distinctive entrance silhouette (V15): an orange gable roof over the
+	-- beam and numbered post plaques visible from the hub path.
+	for _, side in { -1, 1 } do
+		local roof = Instance.new("WedgePart")
+		roof.Name = "ArchRoof"
+		roof.Anchored = true
+		roof.Size = Vector3.new(2.4, 2.6, 9.2)
+		roof.CFrame = at(Vector3.new(side * 4.4, 15.9, -hz)) * CFrame.Angles(0, math.rad(-side * 90), 0)
+		roof.Color = C.orange
+		roof.Material = Enum.Material.SmoothPlastic
+		roof.TopSurface = Enum.SurfaceType.Smooth
+		roof.BottomSurface = Enum.SurfaceType.Smooth
+		roof.Parent = arch
+	end
+	for _, x in { -7.5, 7.5 } do
+		sign(arch, "PlotNumberSign", at(Vector3.new(x, 7.2, -hz - 0.9)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(1.4, 1.6), tostring(plotNumber), "Label", C.orange, C.cream)
+	end
 	local respawn = part(m, "RespawnAnchor", Vector3.new(2, 0.2, 2), at(L.RespawnAnchor), C.teal, { collide = false, query = false, transparency = 1, shadow = false })
 	local _r = respawn
 
@@ -443,7 +485,9 @@ local function buildPlot(plots: Instance, def: any)
 		-- Pen sign + manage prompt at the gate.
 		local signCF = at(Vector3.new(pl.gate.X + gateSide * 1.5, 4.2, pl.gate.Z - 6)) * CFrame.Angles(0, math.rad(gateSide * 90), 0)
 		part(pen, "SignPost", Vector3.new(0.6, 3.6, 0.6), signCF * CFrame.new(0, -2.7, 0), C.timberDark, { material = Enum.Material.Wood })
-		sign(pen, "PenSign", signCF, Vector2.new(5, 1.8), pl.displayName .. "\n0/3 animals", "PenLabel", C.timberDark)
+		-- Pen numbers match the guidance text ("Pen 1 (Meadow Pen)").
+		local penNumber = table.find(GameConfig.Pens.Ids, penId) or 0
+		sign(pen, "PenSign", signCF, Vector2.new(5, 1.8), string.format("Pen %d\n%s", penNumber, pl.displayName), "PenLabel", C.timberDark)
 		local gateAnchor = part(pen, "GateAnchor", Vector3.new(1, 1, 1), at(pl.gate + Vector3.new(gateSide * 2, 3, 0)), C.cream, { collide = false, query = false, transparency = 1, shadow = false })
 		prompt(gateAnchor, "pen", "Manage Pen", pl.displayName, { PlotId = def.id, PenId = penId })
 		-- Feeder trough (cosmetic) with a prompt to the same pen manager.
@@ -555,6 +599,8 @@ local function buildMeadow(world: Instance)
 	part(arch, "ArchBeam", Vector3.new(17, 1.6, 1.8), CFrame.new(a + Vector3.new(0, 12, 0)), C.timberDark, { material = Enum.Material.Wood })
 	sign(arch, "MeadowSign", CFrame.new(a + Vector3.new(0, 14.4, 0)), Vector2.new(14, 3), "🌿 MEADOW ENTRANCE", "Label", C.forest)
 	arch:SetAttribute("Landmark", "MeadowArch")
+	-- Way back, readable from inside the meadow (front face toward +Z).
+	arrowSign(arch, "ReturnSign", CFrame.new(a + Vector3.new(0, 9.4, 1.2)) * CFrame.Angles(0, math.rad(180), 0), Vector2.new(11, 1.6), "↑ Hub & Sanctuaries", C.deepTeal)
 	fenceLine(blockers, Vector3.new(-72, 0, a.Z), Vector3.new(-8, 0, a.Z), 3)
 	fenceLine(blockers, Vector3.new(8, 0, a.Z), Vector3.new(72, 0, a.Z), 3)
 

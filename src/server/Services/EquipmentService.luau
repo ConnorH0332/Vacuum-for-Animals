@@ -18,6 +18,9 @@ local deps: any
 
 type Gear = { tool: Tool?, pack: Model?, motorLevel: number, conns: { RBXScriptConnection } }
 local gear: { [Player]: Gear } = {}
+-- Equip intent survives death (V09): set when the player equips, cleared only
+-- when a living character puts the vacuum away.
+local intent: { [Player]: boolean } = {}
 
 function EquipmentService.Init(d)
 	deps = d
@@ -67,7 +70,7 @@ function EquipmentService.equipCharacter(player: Player)
 	if not s or not char then
 		return
 	end
-	local wasEquipped = EquipmentService.isEquipped(player)
+	local wasEquipped = EquipmentService.isEquipped(player) or intent[player] == true
 	clearGear(player)
 	-- Remove stray copies (e.g. from an earlier character) defensively.
 	local backpack = player:FindFirstChildOfClass("Backpack")
@@ -109,14 +112,20 @@ function EquipmentService.equipCharacter(player: Player)
 		VacuumBuilder.buildHose(g.pack.PrimaryPart :: BasePart, tool:FindFirstChild("Handle") :: BasePart)
 	end
 	table.insert(g.conns, tool.AncestryChanged:Connect(function()
+		local hum = char:FindFirstChildOfClass("Humanoid")
 		if tool.Parent ~= char then
 			deps.VacuumService.cancel(player, "Unequip")
-			local hum = char:FindFirstChildOfClass("Humanoid")
 			if hum then
 				hum:SetAttribute("VacuumEquipped", false)
 			end
+			-- Only a deliberate put-away by a living character clears intent;
+			-- death or character teardown keeps it for the next life.
+			local alive = hum ~= nil and hum.Health > 0 and char.Parent ~= nil
+			if alive and tool.Parent ~= nil then
+				intent[player] = false
+			end
 		else
-			local hum = char:FindFirstChildOfClass("Humanoid")
+			intent[player] = true
 			if hum then
 				hum:SetAttribute("VacuumEquipped", true)
 			end
@@ -171,6 +180,7 @@ function EquipmentService.refreshIndicators(player: Player)
 end
 
 function EquipmentService.removePlayer(player: Player)
+	intent[player] = nil
 	clearGear(player)
 end
 

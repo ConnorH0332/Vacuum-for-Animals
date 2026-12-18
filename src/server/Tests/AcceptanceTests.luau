@@ -421,6 +421,9 @@ function Tests.services(deps: any): { Result }
 	for _, r in require(script.Parent.GuidanceTests).run() do
 		table.insert(out, r)
 	end
+	for _, r in require(script.Parent.UiTelemetryTests).run(deps) do
+		table.insert(out, r)
+	end
 
 	-- T33 client integrity through the router (needs a ready player).
 	local player = game:GetService("Players"):GetPlayers()[1]

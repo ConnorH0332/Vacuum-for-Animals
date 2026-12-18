@@ -299,7 +299,38 @@ local function maybeWelcome()
 	end)
 end
 
+-- Owner accent (V15): your own entrance is tinted locally so it stands out
+-- from the other sanctuaries. Only this client's view changes.
+local OWN_ROOF = Color3.fromRGB(46, 196, 182)
+local accented: Instance? = nil
+local function refreshOwnerAccent()
+	local plotId = StateController.myPlotId()
+	local world = workspace:FindFirstChild("World")
+	local plots = world and world:FindFirstChild("Plots")
+	local m = plots and plotId and plots:FindFirstChild(plotId)
+	if m == accented then
+		return
+	end
+	if accented then
+		for _, d in accented:GetDescendants() do
+			if d:IsA("BasePart") and d.Name == "ArchRoof" then
+				d.Color = Color3.fromRGB(242, 154, 66)
+			end
+		end
+	end
+	accented = m
+	if m then
+		for _, d in m:GetDescendants() do
+			if d:IsA("BasePart") and d.Name == "ArchRoof" then
+				d.Color = OWN_ROOF
+			end
+		end
+	end
+end
+
 function TutorialController.Start()
+	StateController.Changed:Connect(refreshOwnerAccent)
+	refreshOwnerAccent()
 	StateController.Changed:Connect(maybeWelcome)
 	maybeWelcome()
 	local acc = 0

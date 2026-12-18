@@ -32,7 +32,11 @@ return function(deps: any)
 		Position = UDim2.fromOffset(0, 48),
 		BackgroundTransparency = 1,
 	})
-	local footerText = Kit.text(panel.footer, "", { Size = UDim2.fromScale(1, 1), Font = Kit.Theme.BoldFont, TextSize = 15 })
+	local footerText = Kit.text(panel.footer, "", { Size = UDim2.fromScale(1, 1), Font = Kit.Theme.BoldFont, TextSize = 15, TextScaled = true })
+	local fts = Instance.new("UITextSizeConstraint")
+	fts.MaxTextSize = 15
+	fts.MinTextSize = 10
+	fts.Parent = footerText
 
 	local tabButtons: { [string]: TextButton } = {}
 	local api: any = {}
@@ -44,8 +48,9 @@ return function(deps: any)
 		end
 		api.refresh()
 	end
+	-- Equal-width tabs that always fit the panel (V04).
 	for i, name in { "Animals", "Food", "Resources" } do
-		tabButtons[name] = Kit.button(tabs, name, { Size = UDim2.fromOffset(130, 36), LayoutOrder = i }, function()
+		tabButtons[name] = Kit.button(tabs, name, { Size = UDim2.new(1 / 3, -6, 0, 36), LayoutOrder = i }, function()
 			setTab(name)
 		end)
 	end
@@ -123,47 +128,75 @@ return function(deps: any)
 			end)
 			if #ids > 0 then
 				order += 1
-				local r = row(list, order, 64)
-				local vp = Kit.creatureViewport(r, s.id, UDim2.fromOffset(56, 56))
-				vp.Position = UDim2.fromOffset(4, 4)
-				Kit.text(r, string.format("%s ×%d", s.displayName, #ids), {
-					Position = UDim2.fromOffset(68, 6),
-					Size = UDim2.new(0.5, 0, 0, 24),
-					Font = Kit.Theme.Font,
-					TextSize = 20,
-				})
-				Kit.text(r, string.format("%s · %d slot%s each · eats %s", s.rarity, s.packSlots, if s.packSlots > 1 then "s" else "", FoodConfig.ById[s.acceptedFoods[1]].displayName), {
-					Position = UDim2.fromOffset(68, 32),
-					Size = UDim2.new(0.6, 0, 0, 20),
-					TextSize = 14,
-					TextColor3 = (Kit.Theme.Rarity :: any)[s.rarity],
-				})
-				Kit.button(r, if selectedSpecies == s.id then "Hide" else "Details", {
-					Size = UDim2.fromOffset(100, 36),
-					Position = UDim2.new(1, -110, 0.5, -18),
-				}, function()
+				local meta = string.format("%s · %d slot%s each · eats %s", s.rarity, s.packSlots, if s.packSlots > 1 then "s" else "", FoodConfig.ById[s.acceptedFoods[1]].displayName)
+				local function toggleDetails()
 					selectedSpecies = if selectedSpecies == s.id then nil else s.id
 					api.refresh()
-				end)
+				end
+				if panel.compact then
+					-- Narrow: name beside the preview, metadata below, Details on its own row.
+					local card = Kit.card(list, order)
+					local top = Kit.frame(card, { Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, LayoutOrder = 1 })
+					Kit.creatureViewport(top, s.id, UDim2.fromOffset(48, 48))
+					Kit.autoText(top, string.format("%s ×%d", s.displayName, #ids), {
+						Position = UDim2.fromOffset(56, 12),
+						Size = UDim2.new(1, -56, 0, 0),
+						Font = Kit.Theme.Font,
+						TextSize = 18,
+					})
+					Kit.autoText(card, meta, { TextSize = 14, LayoutOrder = 2, TextColor3 = (Kit.Theme.Rarity :: any)[s.rarity] })
+					Kit.button(card, if selectedSpecies == s.id then "Hide" else "Details", { Size = UDim2.new(1, 0, 0, 36), LayoutOrder = 3 }, toggleDetails)
+				else
+					local r = row(list, order, 64)
+					local vp = Kit.creatureViewport(r, s.id, UDim2.fromOffset(56, 56))
+					vp.Position = UDim2.fromOffset(4, 4)
+					Kit.text(r, string.format("%s ×%d", s.displayName, #ids), {
+						Position = UDim2.fromOffset(68, 6),
+						Size = UDim2.new(1, -190, 0, 24),
+						Font = Kit.Theme.Font,
+						TextSize = 20,
+						TextTruncate = Enum.TextTruncate.AtEnd,
+					})
+					Kit.text(r, meta, {
+						Position = UDim2.fromOffset(68, 32),
+						Size = UDim2.new(1, -190, 0, 20),
+						TextSize = 14,
+						TextColor3 = (Kit.Theme.Rarity :: any)[s.rarity],
+						TextScaled = true,
+					})
+					Kit.button(r, if selectedSpecies == s.id then "Hide" else "Details", {
+						Size = UDim2.fromOffset(100, 36),
+						Position = UDim2.new(1, -110, 0.5, -18),
+					}, toggleDetails)
+				end
 				if selectedSpecies == s.id then
 					for i, id in ids do
 						order += 1
 						local a = p.animals[id]
-						local ir = row(list, order, 44)
-						ir.BackgroundColor3 = Col.Cream
 						local ago = math.max(0, math.floor((State.serverNow() - a.acquiredAt) / 60))
-						Kit.text(ir, string.format("  #%d · caught %s · %s", i, if ago < 1 then "just now" else tostring(ago) .. " min ago", "ready to place"), {
-							Size = UDim2.new(1, -140, 1, 0),
-							TextSize = 14,
-						})
-						Kit.button(ir, "Release…", {
-							Size = UDim2.fromOffset(110, 32),
-							Position = UDim2.new(1, -118, 0.5, -16),
-							BackgroundColor3 = Col.Error,
-							TextSize = 15,
-						}, function()
-							confirmRelease(id, s.id)
-						end)
+						local desc = string.format("#%d · caught %s · ready to place", i, if ago < 1 then "just now" else tostring(ago) .. " min ago")
+						if panel.compact then
+							local card = Kit.card(list, order, Col.Cream)
+							Kit.autoText(card, desc, { TextSize = 14, LayoutOrder = 1 })
+							Kit.button(card, "Release…", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Col.Error, TextSize = 15, LayoutOrder = 2 }, function()
+								confirmRelease(id, s.id)
+							end)
+						else
+							local ir = row(list, order, 44)
+							ir.BackgroundColor3 = Col.Cream
+							Kit.text(ir, "  " .. desc, {
+								Size = UDim2.new(1, -140, 1, 0),
+								TextSize = 14,
+							})
+							Kit.button(ir, "Release…", {
+								Size = UDim2.fromOffset(110, 32),
+								Position = UDim2.new(1, -118, 0.5, -16),
+								BackgroundColor3 = Col.Error,
+								TextSize = 15,
+							}, function()
+								confirmRelease(id, s.id)
+							end)
+						end
 					end
 				end
 			end
@@ -184,18 +217,27 @@ return function(deps: any)
 		Kit.list(list, Enum.FillDirection.Vertical, 6)
 		local items = if kind == "Food" then FoodConfig.List else ResourceConfig.List
 		for i, item in items :: { any } do
-			local r = row(list, i, 46)
-			Kit.icon(r, item.icon, item.color, 34).Position = UDim2.fromOffset(6, 6)
 			local count = if kind == "Food" then p.food[item.id] or 0 else p.resources[item.id] or 0
-			Kit.text(r, item.displayName, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(0.5, 0, 1, 0), Font = Kit.Theme.Font, TextSize = 18 })
 			local extra = if kind == "Resources" then string.format("  ·  %d¢ each", item.unitPrice) else ""
-			Kit.text(r, string.format("×%d%s", count, extra), {
-				Position = UDim2.new(0.5, 0, 0, 0),
-				Size = UDim2.new(0.5, -12, 1, 0),
-				TextXAlignment = Enum.TextXAlignment.Right,
-				Font = Kit.Theme.BoldFont,
-				TextSize = 17,
-			})
+			if panel.compact then
+				-- Narrow: count and price wrap under the name instead of clipping.
+				local r = Kit.card(list, i)
+				local top = Kit.frame(r, { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = 1 })
+				Kit.icon(top, item.icon, item.color, 28)
+				Kit.text(top, item.displayName, { Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -36, 1, 0), Font = Kit.Theme.Font, TextSize = 17 })
+				Kit.autoText(r, string.format("×%d%s", count, extra), { Font = Kit.Theme.BoldFont, TextSize = 15, LayoutOrder = 2 })
+			else
+				local r = row(list, i, 46)
+				Kit.icon(r, item.icon, item.color, 34).Position = UDim2.fromOffset(6, 6)
+				Kit.text(r, item.displayName, { Position = UDim2.fromOffset(50, 0), Size = UDim2.new(0.5, -50, 1, 0), Font = Kit.Theme.Font, TextSize = 18 })
+				Kit.text(r, string.format("×%d%s", count, extra), {
+					Position = UDim2.new(0.5, 0, 0, 0),
+					Size = UDim2.new(0.5, -12, 1, 0),
+					TextXAlignment = Enum.TextXAlignment.Right,
+					Font = Kit.Theme.BoldFont,
+					TextSize = 17,
+				})
+			end
 		end
 		if kind == "Food" then
 			footerText.Text = string.format("Food storage: %d/%d portions · Harvest free food in your garden.", ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity)
@@ -234,6 +276,9 @@ return function(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end

@@ -16,6 +16,19 @@ local HUD = {}
 
 local refs: any = {}
 
+local layoutState = { compact = false, touch = false, modal = false, wantHold = false }
+
+local function applyVisibility()
+	local st = layoutState
+	refs.hold.Visible = st.wantHold and not st.modal
+	refs.menu.Visible = not st.modal
+	refs.hints.Visible = not st.modal and not (st.compact and st.touch)
+	-- Compact panels cover the safe area; hide the rails underneath them.
+	refs.stats.Visible = not (st.modal and st.compact)
+	refs.objective.Visible = refs.objText.Text ~= "" and not (st.modal and st.compact)
+end
+
+
 local function pill(parent: Instance, order: number, glyph: string, color: Color3): (Frame, TextLabel)
 	local f = Kit.frame(parent, {
 		Size = UDim2.fromOffset(170, 38),
@@ -99,6 +112,7 @@ function HUD.build(gui: ScreenGui, cb: Callbacks)
 		Font = Kit.Theme.BoldFont,
 	})
 	refs.coins, refs.slots, refs.barFill, refs.battText = coins, slots, barFill, battText
+	refs.stats = stats
 
 	-- Left menu buttons.
 	local menu = Kit.frame(gui, {
@@ -108,7 +122,8 @@ function HUD.build(gui: ScreenGui, cb: Callbacks)
 		Position = UDim2.new(0, 12, 0.55, 0),
 		BackgroundTransparency = 1,
 	})
-	Kit.list(menu, Enum.FillDirection.Vertical, 8)
+	refs.menu = menu
+	refs.menuLayout = Kit.list(menu, Enum.FillDirection.Vertical, 8)
 	refs.backpackBtn = menuButton(menu, 1, "🎒", "Backpack", cb.onBackpack)
 	refs.journalBtn = menuButton(menu, 2, "📖", "Journal", cb.onJournal)
 	refs.homeBtn = menuButton(menu, 3, "⌂", "Home", cb.onHome)
@@ -253,12 +268,28 @@ function HUD.setBattery(b: number, max: number, depleted: boolean)
 	local f = math.clamp(b / math.max(max, 1), 0, 1)
 	refs.barFill.Size = UDim2.fromScale(f, 1)
 	refs.barFill.BackgroundColor3 = if f < 0.2 then Col.Error elseif f < 0.5 then Col.Orange else Col.Teal
-	refs.battText.Text = if depleted then "Empty — release to recharge" else string.format("%d / %d", math.floor(b), max)
+	refs.battText.Text = if depleted then "Empty — release to recharge" else string.format("%d / %d", math.floor(math.min(b, max) + 1e-6), max)
+end
+
+-- Visual equivalent of the low-battery beep (V12): the battery pill pulses.
+function HUD.flashBattery()
+	local bar = refs.barFill :: Frame?
+	local pill = bar and bar.Parent and bar.Parent.Parent :: Frame?
+	local stroke = pill and pill:FindFirstChildOfClass("UIStroke")
+	if not stroke then
+		return
+	end
+	stroke.Color = Col.Error
+	stroke.Thickness = 4
+	task.delay(0.6, function()
+		stroke.Color = Col.DeepTeal
+		stroke.Thickness = 2
+	end)
 end
 
 function HUD.setObjective(text: string?)
-	refs.objective.Visible = text ~= nil and text ~= ""
 	refs.objText.Text = text or ""
+	applyVisibility()
 end
 
 -- state: "idle" | "valid" | "invalid"
@@ -298,7 +329,71 @@ function HUD.setCapture(info: any?)
 end
 
 function HUD.showHold(visible: boolean)
-	refs.hold.Visible = visible
+	layoutState.wantHold = visible
+	applyVisibility()
+end
+
+-- V04: responsive HUD. Recomputed on safe-area size (rotation, insets,
+-- window resizes), preferred input and modal open/close.
+function HUD.layout(size: Vector2, touch: boolean, modalOpen: boolean)
+	local compact = Kit.isCompact(size)
+	layoutState.compact, layoutState.touch, layoutState.modal = compact, touch, modalOpen
+	local menuBtns = { refs.backpackBtn, refs.journalBtn, refs.homeBtn, refs.settingsBtn }
+	if compact then
+		-- Stats top-left; menu as a row top-right; objective under the menu;
+		-- the bottom corners stay free for the thumbstick and jump/hold.
+		refs.stats.Position = UDim2.fromOffset(8, 8)
+		refs.menuLayout.FillDirection = Enum.FillDirection.Horizontal
+		refs.menuLayout.Padding = UDim.new(0, 6)
+		for _, b in menuBtns do
+			b.Size = UDim2.fromOffset(56, 52)
+			for _, l in b:GetChildren() do
+				if l:IsA("TextLabel") then
+					l.TextSize = if l.Size.Y.Offset >= 30 then 24 else 10
+				end
+			end
+		end
+		refs.menu.AnchorPoint = Vector2.new(1, 0)
+		refs.menu.Position = UDim2.new(1, -8, 0, 8)
+		refs.menu.Size = UDim2.fromOffset(4 * 56 + 3 * 6, 52)
+		local objW = math.clamp(size.X - 200, 220, 420)
+		refs.objective.AnchorPoint = Vector2.new(1, 0)
+		refs.objective.Position = UDim2.new(1, -8, 0, 68)
+		refs.objective.Size = UDim2.fromOffset(objW, 64)
+		refs.objText.TextSize = 14
+		refs.hold.Size = UDim2.fromOffset(96, 96)
+		refs.hold.Position = UDim2.new(1, -120, 1, -24)
+		refs.hold.TextSize = 15
+		refs.hints.Size = UDim2.new(1, -24, 0, 22)
+	else
+		refs.stats.Position = UDim2.fromOffset(12, 56)
+		refs.menuLayout.FillDirection = Enum.FillDirection.Vertical
+		refs.menuLayout.Padding = UDim.new(0, 8)
+		for _, b in menuBtns do
+			b.Size = UDim2.fromOffset(64, 64)
+			for _, l in b:GetChildren() do
+				if l:IsA("TextLabel") then
+					l.TextSize = if l.Size.Y.Offset >= 30 then 28 else 12
+				end
+			end
+		end
+		refs.menu.AnchorPoint = Vector2.new(0, 0.5)
+		refs.menu.Position = UDim2.new(0, 12, 0.55, 0)
+		refs.menu.Size = UDim2.fromOffset(64, 300)
+		refs.objective.AnchorPoint = Vector2.new(0.5, 0)
+		refs.objective.Position = UDim2.new(0.5, 0, 0, 40)
+		refs.objective.Size = UDim2.fromOffset(math.min(480, size.X - 260), 56)
+		refs.objText.TextSize = 16
+		refs.hold.Size = UDim2.fromOffset(120, 120)
+		refs.hold.Position = UDim2.new(1, -150, 1, -40)
+		refs.hold.TextSize = 18
+		refs.hints.Size = UDim2.new(0, 420, 0, 22)
+	end
+	applyVisibility()
+end
+
+function HUD.isCompact(): boolean
+	return layoutState.compact
 end
 
 function HUD.setHints(text: string)

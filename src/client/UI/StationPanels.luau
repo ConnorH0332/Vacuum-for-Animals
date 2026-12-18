@@ -15,6 +15,7 @@ local ProfileSchema = require(Shared.ProfileSchema)
 local MathUtil = require(Shared.MathUtil)
 local Protocol = require(Shared.Protocol)
 
+local UpgradeText = require(Shared.UpgradeText)
 local Kit = require(script.Parent.Kit)
 local Col = Kit.Theme.Colors
 local A = Protocol.Actions
@@ -149,6 +150,9 @@ function StationPanels.exchange(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end
@@ -165,22 +169,9 @@ function StationPanels.workshop(deps: any)
 	Kit.list(list, Enum.FillDirection.Vertical, 6)
 	local walletLabel = Kit.text(panel.footer, "", { Size = UDim2.fromScale(1, 1), Font = Kit.Theme.Font, TextSize = 20 })
 
-	local function fmt(track: any, v: number): string
-		if track.id == "motor" then
-			return string.format("%.2f", v)
-		end
-		return tostring(v) .. track.unit
-	end
-
-	local function speciesUnlockedAt(power: number): string?
-		local names = {}
-		for _, s in SpeciesConfig.List do
-			if s.minPower <= power + 1e-6 then
-				table.insert(names, s.displayName)
-			end
-		end
-		return table.concat(names, ", ")
-	end
+	local num, fmt, statLine, motorPreview = UpgradeText.num, UpgradeText.fmt, UpgradeText.statLine, UpgradeText.motorPreview
+	local _ = num
+	local _f = fmt
 
 	local function buy(track: any, toLevel: number)
 		if busy then
@@ -192,7 +183,7 @@ function StationPanels.workshop(deps: any)
 			busy = false
 			if res.success then
 				local lv = track.levels[toLevel]
-				UI.toast(string.format("%s Level %d! %s %s", track.displayName, toLevel, track.statLabel, fmt(track, lv.value)), "success")
+				UI.toast(string.format("%s Level %d! %s", track.displayName, toLevel, statLine(track, lv.value)), "success")
 				deps.Audio.play("purchase")
 				if track.id == "motor" then
 					local newly = {}
@@ -218,36 +209,52 @@ function StationPanels.workshop(deps: any)
 		end
 		Kit.clear(list)
 		local p = State.profile
+		local compact = panel.compact
 		for i, track in UpgradeConfig.Tracks do
 			local cur = p.upgrades[track.id]
-			local row = Kit.frame(list, { Size = UDim2.new(1, -10, 0, 70), BackgroundColor3 = Col.CreamDark, LayoutOrder = i })
-			Kit.corner(row, Kit.Theme.SmallCorner)
+			-- Auto-height card: text wraps; the button sits right on wide
+			-- panels and on its own row on narrow ones (V08 / V04).
+			local row = Kit.card(list, i, Col.CreamDark, 6)
+			local layout = row:FindFirstChildOfClass("UIListLayout") :: UIListLayout
+			if not compact then
+				layout.FillDirection = Enum.FillDirection.Horizontal
+				layout.VerticalAlignment = Enum.VerticalAlignment.Center
+			end
+			local col = Kit.frame(row, {
+				Size = if compact then UDim2.new(1, 0, 0, 0) else UDim2.new(1, -186, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				LayoutOrder = 1,
+			})
+			Kit.list(col, Enum.FillDirection.Vertical, 2)
 			local nameText = track.displayName .. string.format("  ·  Lv %d/%d", cur, #track.levels)
 			if track.levelNames then
 				nameText ..= "  (" .. track.levelNames[cur] .. ")"
 			end
-			Kit.text(row, nameText, { Position = UDim2.fromOffset(12, 4), Size = UDim2.new(0.62, 0, 0, 24), Font = Kit.Theme.Font, TextSize = 18 })
+			Kit.autoText(col, nameText, { Font = Kit.Theme.Font, TextSize = 18, LayoutOrder = 1 })
+			local btnSize = if compact then UDim2.new(1, 0, 0, 40) else UDim2.fromOffset(170, 44)
 			local btn
 			if cur >= #track.levels then
-				Kit.text(row, string.format("%s %s", track.statLabel, fmt(track, track.levels[cur].value)), { Position = UDim2.fromOffset(12, 30), Size = UDim2.new(0.62, 0, 0, 20), TextSize = 14 })
-				btn = Kit.button(row, "Max Level", { Size = UDim2.fromOffset(150, 44), Position = UDim2.new(1, -160, 0.5, -22) })
+				Kit.autoText(col, statLine(track, track.levels[cur].value), { TextSize = 14, LayoutOrder = 2 })
+				btn = Kit.button(row, "Max Level", { Size = btnSize, LayoutOrder = 2 })
 				Kit.setEnabled(btn, false)
 			else
 				local nxt = track.levels[cur + 1]
-				local line = string.format("%s %s → %s", track.statLabel, fmt(track, track.levels[cur].value), fmt(track, nxt.value))
+				Kit.autoText(col, statLine(track, track.levels[cur].value, nxt.value), { TextSize = 14, LayoutOrder = 2 })
 				if track.id == "motor" then
-					line ..= "   ·   catches: " .. (speciesUnlockedAt(nxt.value) or "")
+					Kit.autoText(col, motorPreview(track.levels[cur].value, nxt.value), { TextSize = 14, LayoutOrder = 3, TextColor3 = Col.DeepTeal, Font = Kit.Theme.BoldFont })
 				end
-				Kit.text(row, line, { Position = UDim2.fromOffset(12, 30), Size = UDim2.new(0.62, 0, 0, 20), TextSize = 14 })
 				local reqOk = not nxt.requiresMotor or p.upgrades.motor >= nxt.requiresMotor
 				local afford = p.coins >= nxt.cost
 				local reason = if not reqOk then string.format("Requires Motor Lv %d", nxt.requiresMotor) elseif not afford then string.format("Need %s more coins", MathUtil.formatInt(nxt.cost - p.coins)) else ""
-				Kit.text(row, reason, { Position = UDim2.fromOffset(12, 48), Size = UDim2.new(0.62, 0, 0, 18), TextSize = 13, Font = Kit.Theme.BoldFont, TextColor3 = Col.Error })
+				if reason ~= "" then
+					Kit.autoText(col, reason, { TextSize = 13, Font = Kit.Theme.BoldFont, TextColor3 = Col.Error, LayoutOrder = 4 })
+				end
 				btn = Kit.button(row, string.format("Upgrade · %s¢", MathUtil.formatInt(nxt.cost)), {
-					Size = UDim2.fromOffset(170, 44),
-					Position = UDim2.new(1, -180, 0.5, -22),
+					Size = btnSize,
 					BackgroundColor3 = Col.Orange,
 					TextSize = 16,
+					LayoutOrder = 2,
 				}, function()
 					buy(track, cur + 1)
 				end)
@@ -255,14 +262,24 @@ function StationPanels.workshop(deps: any)
 			end
 		end
 		-- Supplies: Feed Sack only.
-		local sup = Kit.frame(list, { Size = UDim2.new(1, -10, 0, 70), BackgroundColor3 = Col.Cream, LayoutOrder = 50 })
-		Kit.corner(sup, Kit.Theme.SmallCorner)
+		local sup = Kit.card(list, 50, Col.Cream, 6)
 		Kit.stroke(sup, Col.Forest, 2)
+		local supLayout = sup:FindFirstChildOfClass("UIListLayout") :: UIListLayout
+		if not compact then
+			supLayout.FillDirection = Enum.FillDirection.Horizontal
+			supLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		end
 		local sack = FoodConfig.ById.feed_sack
-		Kit.icon(sup, sack.icon, sack.color, 40).Position = UDim2.fromOffset(10, 15)
-		Kit.text(sup, string.format("Supplies · Universal Feed Sack (%d¢ each)", sack.shopPrice :: number), { Position = UDim2.fromOffset(60, 6), Size = UDim2.new(0.6, 0, 0, 24), Font = Kit.Theme.Font, TextSize = 17 })
-		Kit.text(sup, string.format("Every species eats it. You have %d. Food %d/%d.", p.food.feed_sack or 0, ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity), { Position = UDim2.fromOffset(60, 34), Size = UDim2.new(0.6, 0, 0, 20), TextSize = 13 })
-		local btns = Kit.frame(sup, { Size = UDim2.fromOffset(250, 44), Position = UDim2.new(1, -258, 0.5, -22), BackgroundTransparency = 1 })
+		local supCol = Kit.frame(sup, {
+			Size = if compact then UDim2.new(1, 0, 0, 0) else UDim2.new(1, -266, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			LayoutOrder = 1,
+		})
+		Kit.list(supCol, Enum.FillDirection.Vertical, 2)
+		Kit.autoText(supCol, string.format("Supplies · Universal Feed Sack (%d¢ each)", sack.shopPrice :: number), { Font = Kit.Theme.Font, TextSize = 17, LayoutOrder = 1 })
+		Kit.autoText(supCol, string.format("Every species eats it. You have %d. Food %d/%d.", p.food.feed_sack or 0, ProfileSchema.foodTotal(p), GameConfig.Storage.FoodCapacity), { TextSize = 13, LayoutOrder = 2 })
+		local btns = Kit.frame(sup, { Size = UDim2.fromOffset(250, 44), BackgroundTransparency = 1, LayoutOrder = 2 })
 		Kit.list(btns, Enum.FillDirection.Horizontal, 6)
 		for i, q in FoodConfig.FeedSackQuantities do
 			local cost = q * (sack.shopPrice :: number)
@@ -301,6 +318,9 @@ function StationPanels.workshop(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end
@@ -400,6 +420,9 @@ function StationPanels.collector(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end

@@ -111,7 +111,13 @@ local GameConfig = {
 	SafeZoneIds = { "Hub" },
 
 	Camera = {
-		EquippedOffset = Vector3.new(1.6, 0.6, 0),
+		-- Single source for the equipped over-the-shoulder offset (V17). 1.4/0.4
+		-- is the value that shipped in the client and was playtested.
+		EquippedOffset = Vector3.new(1.4, 0.4, 0),
+		-- Narrow viewports (phones in portrait / small windows) shift less so the
+		-- character and reticle both stay in frame.
+		NarrowEquippedOffset = Vector3.new(0.8, 0.4, 0),
+		NarrowWidth = 700,
 	},
 }
 

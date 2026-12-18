@@ -297,6 +297,9 @@ return function(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end

@@ -186,7 +186,52 @@ function Kit.creatureViewport(parent: Instance?, speciesId: string, size: UDim2,
 	return vp
 end
 
-export type Panel = { root: Frame, body: Frame, title: TextLabel, close: TextButton, footer: Frame }
+export type Panel = {
+	root: Frame,
+	body: Frame,
+	title: TextLabel,
+	close: TextButton,
+	footer: Frame,
+	compact: boolean,
+	onReflow: (() -> ())?,
+}
+
+-- Phones and small windows (V04). Measured on the safe-area layer, so device
+-- insets, rotation and window resizes all go through the same check.
+Kit.CompactWidth = 720
+Kit.CompactHeight = 480
+function Kit.isCompact(size: Vector2): boolean
+	return size.X < Kit.CompactWidth or size.Y < Kit.CompactHeight
+end
+
+-- Wrapping label that grows to fit its text (no clipping at narrow widths).
+function Kit.autoText(parent: Instance?, text: string, props: { [string]: any }?): TextLabel
+	local t = Kit.text(nil, text, props)
+	t.AutomaticSize = Enum.AutomaticSize.Y
+	t.TextWrapped = true
+	if not (props and props.Size) then
+		t.Size = UDim2.new(1, 0, 0, 0)
+	else
+		t.Size = UDim2.new(t.Size.X.Scale, t.Size.X.Offset, 0, 0)
+	end
+	t.Parent = parent
+	return t
+end
+
+-- Auto-height card with padding and a vertical list (rows that reflow).
+function Kit.card(parent: Instance?, order: number, color: Color3?, gap: number?): Frame
+	local f = Kit.frame(nil, {
+		Size = UDim2.new(1, -10, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = color or Col.CreamDark,
+		LayoutOrder = order,
+	})
+	Kit.corner(f, Theme.SmallCorner)
+	Kit.padding(f, 8)
+	Kit.list(f, Enum.FillDirection.Vertical, gap or 4)
+	f.Parent = parent
+	return f
+end
 
 -- Standard modal panel: title bar, scrolling-safe body, footer, close button.
 function Kit.panel(parent: Instance, name: string, title: string, size: UDim2): Panel
@@ -232,7 +277,69 @@ function Kit.panel(parent: Instance, name: string, title: string, size: UDim2): 
 		Position = UDim2.new(0, 12, 1, -52),
 		BackgroundTransparency = 1,
 	})
-	return { root = root, body = body, title = t, close = close, footer = footer }
+	local p: Panel = { root = root, body = body, title = t, close = close, footer = footer, compact = false, onReflow = nil }
+	-- Responsive layout (V04): compact panels fill the safe area with slimmer
+	-- chrome; the owner re-renders rows through onReflow.
+	local lastW = -1
+	local function reflow()
+		local layer = root.Parent :: GuiObject?
+		if not layer or not layer:IsA("GuiObject") then
+			return
+		end
+		local sz = layer.AbsoluteSize
+		local compact = Kit.isCompact(sz)
+		local changed = compact ~= p.compact or math.abs(sz.X - lastW) >= 40
+		p.compact = compact
+		lastW = sz.X
+		if compact then
+			root.Size = UDim2.new(1, -12, 1, -12)
+			root.Position = UDim2.fromScale(0.5, 0.5)
+			limit.MinSize = Vector2.new(0, 0)
+			header.Size = UDim2.new(1, 0, 0, 40)
+			close.Position = UDim2.new(1, -42, 0, 2)
+			close.Size = UDim2.fromOffset(36, 36)
+			t.TextSize = 20
+			body.Position = UDim2.fromOffset(8, 46)
+			body.Size = UDim2.new(1, -16, 1, -46 - 44)
+			footer.Size = UDim2.new(1, -16, 0, 38)
+			footer.Position = UDim2.new(0, 8, 1, -42)
+		else
+			root.Size = size
+			root.Position = UDim2.fromScale(0.5, 0.52)
+			limit.MinSize = Vector2.new(300, 220)
+			header.Size = UDim2.new(1, 0, 0, 48)
+			close.Position = UDim2.new(1, -44, 0, 5)
+			close.Size = UDim2.fromOffset(38, 38)
+			t.TextSize = 24
+			body.Position = UDim2.fromOffset(12, 56)
+			body.Size = UDim2.new(1, -24, 1, -112)
+			footer.Size = UDim2.new(1, -24, 0, 46)
+			footer.Position = UDim2.new(0, 12, 1, -52)
+		end
+		if changed and root.Visible and p.onReflow then
+			task.defer(p.onReflow :: () -> ())
+		end
+	end
+	local conn: RBXScriptConnection? = nil
+	local function bind()
+		if conn then
+			conn:Disconnect()
+			conn = nil
+		end
+		local layer = root.Parent
+		if layer and layer:IsA("GuiObject") then
+			conn = layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(reflow)
+		end
+		reflow()
+	end
+	root:GetPropertyChangedSignal("Parent"):Connect(bind)
+	root:GetPropertyChangedSignal("Visible"):Connect(function()
+		if root.Visible then
+			reflow()
+		end
+	end)
+	bind()
+	return p
 end
 
 function Kit.scroll(parent: Instance, props: { [string]: any }?): ScrollingFrame

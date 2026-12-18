@@ -42,6 +42,16 @@ local bannerLabel: TextLabel
 local bannerFrame: Frame
 local recentToasts: { [string]: number } = {}
 
+local bannerKind: string? = nil
+local bannerHasText = false
+local bannerTucked = false -- compact screen with a panel open
+
+local function applyBannerVisibility()
+	local urgent = bannerKind == "error" or bannerKind == "fatal" or bannerKind == "warning"
+	bannerFrame.Visible = bannerHasText and (urgent or not bannerTucked)
+end
+
+
 function UIController.reducedMotion(): boolean
 	local p = StateController.profile
 	return p ~= nil and p.settings.reducedMotion == true
@@ -108,14 +118,58 @@ function UIController.toggle(name: string, ctx: any?)
 	end
 end
 
+-- V04: on compact screens the status banner joins the right-hand column
+-- (under the objective card) instead of covering the stats and menu.
+function UIController.layoutBanner(compact: boolean, size: Vector2)
+	if not bannerFrame then
+		return
+	end
+	-- Info banners step aside while a compact panel fills the screen; error
+	-- and warning banners stay, over the panel's footer.
+	bannerTucked = compact and UIController.isModalOpen()
+	applyBannerVisibility()
+	if bannerTucked then
+		bannerFrame.AnchorPoint = Vector2.new(0.5, 1)
+		bannerFrame.Position = UDim2.new(0.5, 0, 1, -6)
+		bannerFrame.Size = UDim2.new(1, -24, 0, 30)
+		return
+	end
+	if compact then
+		local w = math.clamp(size.X - 200, 220, 420)
+		bannerFrame.AnchorPoint = Vector2.new(1, 0)
+		bannerFrame.Position = UDim2.new(1, -8, 0, 138)
+		bannerFrame.Size = UDim2.fromOffset(w, 30)
+	else
+		bannerFrame.AnchorPoint = Vector2.new(0.5, 0)
+		bannerFrame.Position = UDim2.new(0.5, 0, 0, 4)
+		bannerFrame.Size = UDim2.fromOffset(520, 30)
+	end
+end
+
+-- Bumped on death so late callbacks (station opens) from the previous life
+-- cannot reopen a modal on the new character (V09).
+local life = 0
+
+-- Death / respawn: clear the modal, station, focus and pending opens.
+function UIController.resetForDeath()
+	life += 1
+	openedAt = nil
+	UIController.close()
+	GuiService.SelectedObject = nil
+end
+
 -- Asks the server to open a station (range / ownership checked there).
 function UIController.openStation(name: string, ctx: any?)
+	local myLife = life
 	local args: any = { station = (ctx and ctx.station) or name }
 	if ctx then
 		args.plotId = ctx.plotId
 		args.penId = ctx.penId
 	end
 	Net.request(Protocol.Actions.OpenStation, args, function(res)
+		if myLife ~= life then
+			return
+		end
 		if res.success then
 			local merged = ctx or {}
 			for k, v in res.details or {} do
@@ -187,11 +241,12 @@ function UIController.toast(text: string, kind: string?)
 end
 
 function UIController.banner(kind: string?, text: string?)
-	if not text or text == "" then
-		bannerFrame.Visible = false
+	bannerKind = kind
+	bannerHasText = text ~= nil and text ~= ""
+	applyBannerVisibility()
+	if not bannerHasText then
 		return
 	end
-	bannerFrame.Visible = true
 	bannerFrame.BackgroundColor3 = if kind == "error" or kind == "fatal" then Col.Error elseif kind == "warning" then Col.Orange else Col.DeepTeal
 	bannerLabel.Text = text
 end

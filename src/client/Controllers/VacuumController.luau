@@ -112,7 +112,8 @@ local function sendEnd()
 		Net.Remotes.SuctionIntent:FireServer({ op = "End", sessionId = sessionId })
 		setState("Ready")
 	end
-	AudioController.setMotor(false)
+	-- V12: cancel / release / death stop the motor loop immediately.
+	AudioController.stopLoops()
 end
 
 function VacuumController.stop(reason: string?)
@@ -247,6 +248,11 @@ local function onFeedback(fb: any)
 	local kind = fb.kind
 	if fb.battery then
 		StateController.setBattery(fb.battery, fb.batteryMax, fb.batterySeq)
+		-- V07: a depleted notice that arrived after the player already let go
+		-- must not pin the HUD at "Empty" while the battery recharges.
+		if kind == "battery" and VacuumController.state == "BatteryDepleted" and not InputController.isSuctionHeld() then
+			setState("Ready")
+		end
 	end
 	if kind == "tick" then
 		if fb.sessionId ~= sessionId then
@@ -417,6 +423,7 @@ function VacuumController.Start()
 		if active and rt and rt.battery / math.max(1, rt.batteryMax) < GameConfig.Battery.LowWarningFraction and os.clock() - lastLowBeep > 2 then
 			lastLowBeep = os.clock()
 			AudioController.play("batteryLow")
+			HUD.flashBattery() -- visual equivalent of the beep
 		end
 	end)
 end

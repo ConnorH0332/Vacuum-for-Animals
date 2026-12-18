@@ -190,6 +190,16 @@ if game:GetService("RunService"):IsStudio() then
 					d.upgrades.motor, d.upgrades.multiTarget, d.upgrades.capacity = 3, 2, 2
 				elseif preset == "coins" then
 					d.coins = 5000
+				elseif preset == "animals" then
+					-- Layout checks: a few backpack records through the real domain path.
+					local Animals = require(script.Parent.Domain.Animals)
+					local HttpService = game:GetService("HttpService")
+					for _, sp in { "cottonbun", "cottonbun", "pebblechick" } do
+						local code = Animals.commitCapture(d, sp, HttpService:GenerateGUID(false), os.time())
+						if code ~= "Ok" then
+							return code, nil
+						end
+					end
 				end
 				return "Ok", nil
 			end)

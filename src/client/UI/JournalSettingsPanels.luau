@@ -94,6 +94,9 @@ function M.journal(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end
@@ -149,7 +152,10 @@ function M.settings(deps: any)
 		end
 		Kit.clear(list)
 		volumeRow(1, "Sound effects", "sfxVolume")
-		volumeRow(2, "Music", "musicVolume")
+		-- V12: no licensed music loop ships yet, so no music control is shown.
+		if deps.Audio.hasMusic() then
+			volumeRow(2, "Music", "musicVolume")
+		end
 		toggleRow(3, "Reduced motion", "reducedMotion")
 		toggleRow(4, "Show input hints", "showHints")
 		local p = State.profile
@@ -176,6 +182,9 @@ function M.settings(deps: any)
 	panel.close.Activated:Connect(function()
 		UI.close()
 	end)
+	panel.onReflow = function()
+		api.refresh()
+	end
 	api.root = panel.root
 	return api
 end

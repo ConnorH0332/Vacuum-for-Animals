@@ -258,6 +258,10 @@ end
 
 local function reply(player: Player, requestId: string?, result: any)
 	local s = deps.StateService.get(player)
+	-- Router-level refusals (rate limit, unknown action, bad args, not ready).
+	if result.success ~= true and result.code and result.routerLevel then
+		deps.AnalyticsService.denied(s, "router", tostring(result.code))
+	end
 	deps.Remotes.ActionResult:FireClient(player, {
 		requestId = requestId,
 		success = result.success == true,
@@ -279,23 +283,23 @@ function RemoteRouterService.handleAction(player: Player, payload: any)
 		return
 	end
 	if not deps.RateLimiter.allow(player, "Action") then
-		reply(player, requestId, { success = false, code = Codes.RateLimited })
+		reply(player, requestId, { success = false, code = Codes.RateLimited, routerLevel = true })
 		return
 	end
 	local action = payload.action
 	if type(action) ~= "string" or not handlers[action] then
-		reply(player, requestId, { success = false, code = Codes.UnknownAction })
+		reply(player, requestId, { success = false, code = Codes.UnknownAction, routerLevel = true })
 		return
 	end
 	local ok, args = validateArgs(action, payload.args)
 	if not ok then
 		deps.RateLimiter.noteAnomaly(player)
-		reply(player, requestId, { success = false, code = Codes.BadRequest })
+		reply(player, requestId, { success = false, code = Codes.BadRequest, routerLevel = true })
 		return
 	end
 	local s = deps.StateService.get(player)
 	if not s or not s.ready then
-		reply(player, requestId, { success = false, code = Codes.NotReady })
+		reply(player, requestId, { success = false, code = Codes.NotReady, routerLevel = true })
 		return
 	end
 	-- Idempotency: same id + same action/args returns the prior result.

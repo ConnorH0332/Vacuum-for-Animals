@@ -1,0 +1,73 @@
+Build: VacuumForAnimals_DEV.rbxlx rebuilt from branch claude/project-thread-65yakg (working tree before commit "UI fixes...").
+Studio Play (1 client, mock store). Invoked via ServerStorage.VacuumDebugBridge:Invoke("tests").
+Run 1 and run 2 in the same session: "Acceptance checks: 66/66 passed" (no FAIL lines). Run 3 raw output below.
+
+Acceptance checks: 66/66 passed
+PASS T01  New player defaults  [coins=0 cap=12 battery=100 step=VisitMeadow]
+PASS T02  Capture commits one record (1 slot)
+PASS T07  Weighted cap 11/12: 2-slot denied, 1-slot fits, then full  [NoCapacity / Ok / NoCapacity]
+PASS T10  Place moves the same ID into the pen
+PASS T12  Fourth animal refused (pen 3/3)  [PenFull]
+PASS T13  Take back NeedsFeed ok; Producing refused  [Ok / CareCycleActive]
+PASS T14  Release removes record; journal stays; no coins  [Ok]
+PASS T16  Unaccepted / unavailable food refused, nothing consumed  [FoodNotAccepted / NoFood]
+PASS T15  Feed once: one portion, ready at +20s; repeat refused  [Ok / NotNeedsFeed]
+PASS T17  Early collect refused; at ready two units  [NotReadyYet / Ok]
+PASS T18  Second collect (pen or collector) mints nothing  [NothingReady / NothingReady]
+PASS T19  Storage 3 free: one 2-unit cycle collected, other stays  [Ok]
+PASS T20  Harvest 3, 45s cooldown, partial when nearly full  [Ok Cooldown Ok Ok amt=1]
+PASS T21  Sell 2 Cotton Tufts = +24  [Ok]
+PASS T22  Negative / huge / unknown / NaN sale refused, no change  [BadRequest,InsufficientResources,BadRequest,BadRequest]
+PASS T23  First sale 24 + 80 bonus = 104; repeat sale no bonus  [coins=104 then 128]
+PASS T24  Motor 2 from 104: coins 4, power 1.65; replay not charged  [Ok / LevelMismatch]
+PASS T25  Skip level / insufficient coins / nozzle without Motor 3 / max refused  [BadRequest InsufficientCoins RequiresMotor MaxLevel]
+PASS T29  Offline: exactly one cycle ready, nothing paid automatically  [Ready]
+PASS T35  0 coins + no food: harvest -> feed -> collect -> sell  [NoFood Ok Ok Ok Ok]
+PASS T38  v0 migrates; future version and corrupt data rejected  [true false false]
+PASS T38b Animal without variantId loads as normal  [true nil]
+PASS T39  Journal: lifetime 2 after capture; place/release don't change it; owned derives  [2]
+PASS INV  Validator rejects negative coins / fractional food
+PASS V01a A/B/C: stale session A cannot overwrite B; C loads 20  [stale=lease_lost writes+0 C=20]
+PASS V01b Save with no lease is denied (never re-acquires)  [lease_lost]
+PASS V01c Expired own lease: save denied, zero writes  [lease_lost]
+PASS V01d Expired foreign lease: unacquired writer denied; new owner gets next generation  [lease_lost gen 1->2 lease_lost]
+PASS V01e Same base version, different payload: rejected as stale  [stale]
+PASS V01f Lost response: retry with same commit id returns prior success, no second write  [write_failed:...DataService:87: MockStore: simulated lost response after commit / already=true writes+1]
+PASS V01g Delayed release / final save from an old session: denied, zero writes  [lease_lost]
+PASS V01h Concurrent acquisition: exactly one owner  [owners=1]
+PASS V01i Legacy envelope migrates (coins kept, base 3); malformed envelope quarantined untouched  [corrupt:payload not a table]
+PASS T30  Store read failure: no profile, nothing written  [read_failed:...DataService:71: MockStore: simulated read failure]
+PASS T31  Write failure: not reported saved, dirty kept, retry later succeeds  [pending=1 frozen=false]
+PASS T32  Second session rejected while the lease is held  [lease_held]
+PASS V02a Hung write across 150 s: session freezes; no economic or capture commit; late success doesn't thaw  [froze=true econ=Frozen capture=Frozen save=true frozenAfter=true]
+PASS V02b Lease lost: frozen, final save refused with zero writes  [lease_expiring]
+PASS V02c Recovery: next session loads the last committed state  [8]
+PASS V03a Critical N+1 made during save N stays pending and saves at the next eligible checkpoint  [saved=1 critical=true dirty=true]
+PASS V03b Overlapping leave + shutdown: exactly one final save and release  [writes+1]
+PASS V03c An exception during save releases the saving flag
+PASS V13a Missing legacy keys are filled (coins kept)
+PASS V13b Out-of-range volumes clamped; string/number flags reset to defaults; unknown setting dropped
+PASS V13c Non-boolean or unknown milestones are never treated as reached
+PASS V13d Malformed nested record / future version / non-boolean bonus flag are rejected, not repaired
+PASS V13e Claimed bonus is preserved through migration (no second bonus)
+PASS V13f Validator enforces volume range and the milestone whitelist
+PASS G01  Clean start: go to the meadow, then a feasible capture with equip + hold instructions  [Catch a Cottonbun or Pebblechick at the Shrub Patch: press 1 to equip the Vacuum, then hold the left mouse button on it.]
+PASS G02  Pebblechick first: place (never names Cottonbun) -> feed in Pen 2 -> place again after take-back -> capture after releasing the last animal  [Place | Feed:pen_2 | Place | Capture]
+PASS G03  Pen 1 full: place guidance targets Pen 2  [Place:pen_2]
+PASS G04  Mixed residents: ready output first, then the actual hungry resident and its pen  [Collect / Feed]
+PASS G05  During the 20 s wait: timer plus something useful to do; no coin promise  [Your Cottonbun is producing (15s). Meanwhile, harvest food at your garden for the next cycle.]
+PASS G06  Recovery: no accepted food -> harvest the right garden node; storage full -> sell first  [Harvest:grain_node / SellToMakeRoom]
+PASS G07  Insufficient funds -> earn more with the coin gap shown; affordable -> Workshop; pack and pens full -> producing/full recovery  [50/100 Coins for Motor 2. ... | BuyMotor | Producing]
+PASS G08  Pebblechick-first with pen detours: bonus granted exactly once (36+80, then 36)  [coins=152]
+PASS V08a Workshop stat lines write the unit once (no "Slots 12 slots")  [Slots: 12 → 18 | Range: 22 → 28 studs]
+PASS V08b Motor preview starts with newly catchable species  [New: Woolbleat. Already catches Cottonbun, Pebblechick.]
+PASS V08c Motor preview with no new species says so  [No new species at this level. Already catches Cottonbun, Pebblechick, Woolbleat.]
+PASS V17a Camera offset comes from one config value (1.4, 0.4, 0)
+PASS V16a Counter names are capped; overflow lands in _other  [keys=200 other=100]
+PASS V16b Timings: 1000 samples -> fixed buckets sum to 1000, ring keeps 32  [buckets=1000 recent=32]
+PASS V16c Tutorial step transition counted once per change  [CaptureCottonbun]
+PASS V16d Denial reasons counted by action and code; fixtures never reach live scope  [InsufficientResources]
+PASS T33  Junk / NaN / guessed-ID remotes change nothing  [rev 1->1]
+PASS T40  World build is idempotent; no duplicate remotes/plots  [3278 -> 3278 parts, plots=4]
+
+Client ordering checks (StateOrderingTests, run inline in the Client): 9/9 passed (V10a-g, V07a-b), earlier in this pass.
