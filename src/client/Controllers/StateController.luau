@@ -41,31 +41,74 @@ function StateController.myPlotId(): string?
 	return StateController.runtime and StateController.runtime.plotId
 end
 
-local function apply(payload: any, isSnapshot: boolean)
-	if type(payload) ~= "table" or type(payload.revision) ~= "number" then
-		return
+StateController.epoch = nil :: string?
+StateController.seq = 0
+
+-- Ordering rules (V10):
+-- * Every state message carries the server session epoch, a per-session
+--   monotonic sequence number and the profile revision.
+-- * A message from a different epoch is accepted only if it is a snapshot (a
+--   new server session); it resets ordering. Deltas from an unknown epoch are
+--   dropped and a resync is requested.
+-- * Within an epoch, anything with seq <= the last applied seq (duplicates,
+--   reordered or delayed messages) or with a lower revision is ignored, on
+--   both channels. Runtime-only updates keep the revision but advance seq.
+local function apply(payload: any, isSnapshot: boolean): boolean
+	if type(payload) ~= "table" or type(payload.revision) ~= "number" or type(payload.seq) ~= "number" or type(payload.epoch) ~= "string" then
+		return false
 	end
-	if not isSnapshot and payload.revision < StateController.revision then
-		return -- stale delta
+	if payload.epoch ~= StateController.epoch then
+		if not isSnapshot then
+			if StateController.epoch ~= nil then
+				StateController.requestResync()
+			end
+			return false
+		end
+		StateController.epoch = payload.epoch
+		StateController.seq = 0
+		StateController.revision = -1
 	end
+	if payload.seq <= StateController.seq or payload.revision < StateController.revision then
+		return false -- duplicate, delayed or reordered
+	end
+	local isNewRevision = payload.revision > StateController.revision
+	StateController.seq = payload.seq
 	StateController.revision = payload.revision
 	StateController.profile = payload.profile
-	local prevBattery = StateController.runtime and StateController.runtime.battery
+	local prev = StateController.runtime
 	StateController.runtime = payload.runtime
-	if prevBattery and payload.reason ~= "respawn" and not isSnapshot then
-		-- Battery is streamed separately; keep the freshest value.
-		StateController.runtime.battery = payload.runtime.battery
+	-- Battery has its own sequence: never let an older value replace a newer
+	-- streamed one (V07).
+	if prev and payload.runtime and (payload.runtime.batterySeq or 0) < (prev.batterySeq or 0) then
+		payload.runtime.battery = prev.battery
+		payload.runtime.batterySeq = prev.batterySeq
 	end
 	if payload.plots then
 		StateController.plots = payload.plots
 	end
 	StateController.ready = true
-	changed:Fire(payload.reason or (if isSnapshot then "snapshot" else "delta"))
+	-- Reward effects key off reasons only when the revision actually advanced,
+	-- so a runtime-only refresh never replays them.
+	local reason = payload.reason or (if isSnapshot then "snapshot" else "delta")
+	if not isNewRevision and not isSnapshot then
+		reason = "runtime"
+	end
+	changed:Fire(reason)
+	return true
 end
 
-function StateController.setBattery(battery: number, batteryMax: number?)
-	if StateController.runtime then
-		StateController.runtime.battery = battery
+StateController._apply = apply
+
+function StateController.setBattery(battery: number, batteryMax: number?, seq: number?)
+	local rt = StateController.runtime
+	if rt then
+		if type(seq) == "number" then
+			if seq < (rt.batterySeq or 0) then
+				return -- older than what we already show
+			end
+			rt.batterySeq = seq
+		end
+		rt.battery = battery
 		if batteryMax then
 			StateController.runtime.batteryMax = batteryMax
 		end

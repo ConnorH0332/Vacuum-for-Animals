@@ -123,6 +123,7 @@ function VacuumService.cancel(player: Player, reason: string)
 		sessionId = sess.id,
 		reason = reason,
 		battery = s and s.battery or 0,
+		batterySeq = s and s.batterySeq or 0,
 	})
 end
 
@@ -155,7 +156,7 @@ function VacuumService.begin(player: Player, sessionId: number, aim: Vector3): s
 	if not s then
 		return Codes.NotReady
 	end
-	if s.frozen then
+	if not deps.StateService.canMutate(s) then
 		return Codes.Frozen
 	end
 	if sessionId <= (lastSessionId[player] or 0) then
@@ -252,7 +253,7 @@ end
 
 local function evaluate(player: Player, sess: Session, dt: number)
 	local s = deps.StateService.getReady(player)
-	if not s or s.frozen then
+	if not s or not deps.StateService.canMutate(s) then
 		VacuumService.cancel(player, "NotReady")
 		return
 	end
@@ -272,9 +273,8 @@ local function evaluate(player: Player, sess: Session, dt: number)
 	local stats = Stats.derive(s.profile.upgrades)
 	-- Battery drain.
 	local extra = math.max(0, targetCount(sess) - 1)
-	s.battery -= (GameConfig.Battery.DrainBase + GameConfig.Battery.DrainPerExtraTarget * extra) * dt
+	deps.StateService.setBattery(s, math.max(0, s.battery - (GameConfig.Battery.DrainBase + GameConfig.Battery.DrainPerExtraTarget * extra) * dt))
 	if s.battery <= 0 then
-		s.battery = 0
 		VacuumService.cancel(player, "BatteryDepleted")
 		return
 	end
@@ -465,6 +465,7 @@ local function evaluate(player: Player, sess: Session, dt: number)
 		sessionId = sess.id,
 		battery = s.battery,
 		batteryMax = stats.batteryMax,
+		batterySeq = s.batterySeq,
 		targets = list,
 		hover = hover,
 		warning = if #list > 0 then nil else warnCode,

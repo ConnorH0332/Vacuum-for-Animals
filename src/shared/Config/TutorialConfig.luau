@@ -28,4 +28,16 @@ return {
 	WelcomeText = "Find animals, bring them home, care for them, and upgrade your vacuum.",
 	-- Ordered milestone flags that gate the one-time first-cycle bonus.
 	BonusSequence = { "captured", "placed", "fed", "collected" },
+	-- Every milestone flag a profile may hold (all booleans). Validation rejects
+	-- other keys after migration has dropped unknown legacy ones.
+	Milestones = {
+		captured = true,
+		placed = true,
+		fed = true,
+		collected = true,
+		sold = true,
+		capturedWoolbleat = true,
+		visitedMeadow = true,
+		returnedHome = true,
+	},
 }

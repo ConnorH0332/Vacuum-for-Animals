@@ -1,17 +1,32 @@
 --!strict
--- Persistence: versioned profile per UserId with a session lease (fencing).
+-- Persistence: versioned profile per UserId, fenced by a session lease.
 --
--- Raw record layout in the store:
---   { payload = <profile>, saveVersion = n, lease = { token, expiresAt } }
+-- Stored envelope (format 2):
+--   {
+--     format = 2,
+--     payload = <profile>,
+--     saveVersion = n,             -- bumped by exactly 1 per committed save
+--     generation = g,              -- bumped by exactly 1 per acquisition
+--     lease = { token, generation, expiresAt }?,
+--     lastCommit = { id, version }?, -- identity of the most recent commit
+--   }
+-- Older envelopes (no format/generation) are read as generation 0 and are
+-- rewritten as format 2 on the next acquisition. Malformed envelopes are
+-- quarantined: nothing is written and the player is not given defaults.
 --
--- * Load acquires the lease atomically via UpdateAsync; it only succeeds if the
---   lease is missing, expired, or already ours. A failed read is never treated
---   as a new player: only a successful read with no payload creates defaults.
--- * Saves require our token and never overwrite a newer saveVersion.
--- * UpdateAsync transforms are deterministic and side-effect free (they only
---   set local diagnostic flags), because the platform may retry them.
--- * In Studio (configurable) an in-memory mock store is used and the client is
---   told it is a TEST PROFILE that does not persist across sessions.
+-- Rules (V01):
+-- * Acquisition is the only operation that creates a lease. It succeeds only
+--   if there is no unexpired foreign lease, and it bumps the generation.
+-- * Every save and release must present the CURRENT, UNEXPIRED lease (same
+--   token AND generation). An absent or expired lease is a denial; a save never
+--   acquires a lease.
+-- * A save must also name the stored saveVersion it builds on (expected base).
+-- * A retry is recognised only by its commit id (one id per immutable
+--   snapshot). If the stored lastCommit already has that id, the earlier write
+--   is reported as success and nothing is written again. Equal versions alone
+--   never count as a retry.
+-- * Transforms only read their argument and pre-computed locals, so they are
+--   deterministic when the platform retries them.
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -20,55 +35,72 @@ local RunService = game:GetService("RunService")
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 local ProfileSchema = require(Shared.ProfileSchema)
+local Clock = require(script.Parent.Parent.Util.Clock)
 
 local DataService = {}
 local deps: any
 
 local DataCfg = GameConfig.Data
+local FORMAT = 2
 
 ---------------------------------------------------------------------------
--- Mock store (Studio / tests). Mimics UpdateAsync semantics closely enough
--- for load, lease and save tests, with failure injection.
+-- Mock store (Studio / tests). Mimics UpdateAsync semantics with failure
+-- injection, write counting and optional delays for ordering tests.
 ---------------------------------------------------------------------------
 local MockStore = {}
 MockStore.__index = MockStore
-MockStore.data = {} :: { [string]: any }
-MockStore.failNext = { read = 0, write = 0 }
+
+function MockStore.new(): any
+	return setmetatable({
+		data = {},
+		writes = 0,
+		failNext = { read = 0, write = 0, afterCommit = 0 },
+		-- Optional hook(key, phase) called before the transform runs; tests use
+		-- it to hold a call open (delays / reordering).
+		hook = nil,
+	}, MockStore)
+end
 
 function MockStore:UpdateAsync(key: string, transform: (any) -> any): any
 	task.wait() -- behave asynchronously like the real store
-	local isWrite = true
-	if MockStore.failNext.read > 0 then
-		MockStore.failNext.read -= 1
+	if self.hook then
+		self.hook(key, "before")
+	end
+	if self.failNext.read > 0 then
+		self.failNext.read -= 1
 		error("MockStore: simulated read failure")
 	end
-	local old = ProfileSchema.deepCopy(MockStore.data[key])
+	local old = ProfileSchema.deepCopy(self.data[key])
 	local new = transform(old)
 	if new == nil then
 		return old
 	end
-	if isWrite and MockStore.failNext.write > 0 then
-		MockStore.failNext.write -= 1
+	if self.failNext.write > 0 then
+		self.failNext.write -= 1
 		error("MockStore: simulated write failure")
 	end
-	MockStore.data[key] = ProfileSchema.deepCopy(new)
+	self.data[key] = ProfileSchema.deepCopy(new)
+	self.writes += 1
+	if self.failNext.afterCommit > 0 then
+		-- The write landed but the caller never hears back (lost response).
+		self.failNext.afterCommit -= 1
+		error("MockStore: simulated lost response after commit")
+	end
 	return new
 end
 
 function MockStore:GetAsync(key: string): any
-	return ProfileSchema.deepCopy(MockStore.data[key])
+	return ProfileSchema.deepCopy(self.data[key])
 end
 
+-- The shared in-memory store used by Studio play sessions.
+local studioMock = MockStore.new()
 DataService.MockStore = MockStore
 
 ---------------------------------------------------------------------------
 
 local store: any = nil
 local usingMock = false
-
-local function now(): number
-	return os.time()
-end
 
 local function keyFor(userId: number): string
 	return DataCfg.KeyPrefix .. tostring(userId)
@@ -78,7 +110,7 @@ function DataService.Init(d)
 	deps = d
 	if RunService:IsStudio() and DataCfg.UseMockStoreInStudio then
 		usingMock = true
-		store = MockStore
+		store = studioMock
 	else
 		local name = if DataCfg.UseProductionStore then DataCfg.ProductionStoreName else DataCfg.StoreName
 		local ok, result = pcall(function()
@@ -101,48 +133,123 @@ function DataService.newToken(): string
 	return game.JobId .. ":" .. HttpService:GenerateGUID(false)
 end
 
-export type LoadResult = { ok: boolean, reason: string?, profile: any?, isNew: boolean? }
+local function isNonNegInt(v: any): boolean
+	return type(v) == "number" and v == v and v >= 0 and v % 1 == 0 and v < 2 ^ 53
+end
+
+-- Envelope shape check. Returns an error string for malformed records.
+local function envelopeError(rec: any): string?
+	if rec == nil then
+		return nil
+	end
+	if type(rec) ~= "table" then
+		return "envelope not a table"
+	end
+	if rec.payload ~= nil and type(rec.payload) ~= "table" then
+		return "payload not a table"
+	end
+	if rec.saveVersion ~= nil and not isNonNegInt(rec.saveVersion) then
+		return "bad saveVersion"
+	end
+	if rec.generation ~= nil and not isNonNegInt(rec.generation) then
+		return "bad generation"
+	end
+	local lease = rec.lease
+	if lease ~= nil then
+		if type(lease) ~= "table" or type(lease.token) ~= "string" or type(lease.expiresAt) ~= "number" then
+			return "bad lease"
+		end
+		if lease.generation ~= nil and not isNonNegInt(lease.generation) then
+			return "bad lease generation"
+		end
+	end
+	local lc = rec.lastCommit
+	if lc ~= nil and (type(lc) ~= "table" or type(lc.id) ~= "string" or not isNonNegInt(lc.version)) then
+		return "bad lastCommit"
+	end
+	return nil
+end
+
+export type LoadResult = {
+	ok: boolean,
+	reason: string?,
+	profile: any?,
+	isNew: boolean?,
+	generation: number?,
+	baseVersion: number?,
+	expiresAt: number?,
+}
 
 -- One attempt to acquire the lease and read the payload.
-local function tryLoad(userId: number, token: string): LoadResult
-	if not store then
+local function acquireWith(st: any, userId: number, token: string, nowFn: () -> number): LoadResult
+	if not st then
 		return { ok = false, reason = "store_unavailable" }
 	end
-	local leaseHeld = false
-	local t = now()
+	local t = nowFn()
+	local expires = t + DataCfg.LeaseSeconds
+	local leaseHeld, malformed = false, nil :: string?
+	local gen, base = 0, 0
 	local ok, result = pcall(function()
-		return store:UpdateAsync(keyFor(userId), function(old)
-			leaseHeld = false
+		return st:UpdateAsync(keyFor(userId), function(old)
+			leaseHeld, malformed = false, nil
+			local bad = envelopeError(old)
+			if bad then
+				malformed = bad
+				return nil
+			end
 			local rec = old or {}
 			local lease = rec.lease
-			if lease and lease.token ~= token and (lease.expiresAt or 0) > t then
+			if lease and lease.token == token and lease.generation ~= nil then
+				-- Our own acquisition already landed (retried call): keep it.
+				gen = lease.generation
+			elseif lease and lease.expiresAt > t then
 				leaseHeld = true
-				return nil -- abort: another session owns this profile
+				return nil
+			else
+				gen = (rec.generation or 0) + 1
 			end
-			rec.lease = { token = token, expiresAt = t + DataCfg.LeaseSeconds }
-			rec.saveVersion = rec.saveVersion or 0
+			base = rec.saveVersion or 0
+			rec.format = FORMAT
+			rec.generation = gen
+			rec.saveVersion = base
+			rec.lease = { token = token, generation = gen, expiresAt = expires }
 			return rec
 		end)
 	end)
 	if not ok then
 		return { ok = false, reason = "read_failed:" .. tostring(result) }
 	end
+	if malformed then
+		warn(string.format("[DataService] envelope for %d quarantined: %s", userId, malformed))
+		return { ok = false, reason = "corrupt:" .. malformed }
+	end
 	if leaseHeld then
 		return { ok = false, reason = "lease_held" }
 	end
 	local rec = result or {}
+	local info = { generation = gen, baseVersion = base, expiresAt = expires }
 	if rec.payload == nil then
 		local fresh = ProfileSchema.defaults(t)
-		return { ok = true, profile = fresh, isNew = true }
+		return { ok = true, profile = fresh, isNew = true, generation = info.generation, baseVersion = info.baseVersion, expiresAt = info.expiresAt }
 	end
 	local migrated, profileOrErr = ProfileSchema.migrate(rec.payload, t)
 	if not migrated then
-		-- Quarantine: do not overwrite, do not play on defaults.
+		-- Quarantine: do not overwrite, do not play on defaults. Our lease is
+		-- released so the record is not locked for the lease duration.
 		warn(string.format("[DataService] profile for %d rejected: %s", userId, tostring(profileOrErr)))
+		pcall(function()
+			st:UpdateAsync(keyFor(userId), function(old)
+				if type(old) == "table" and type(old.lease) == "table" and old.lease.token == token and old.lease.generation == gen then
+					old.lease = nil
+					return old
+				end
+				return nil
+			end)
+		end)
 		return { ok = false, reason = "corrupt:" .. tostring(profileOrErr) }
 	end
-	profileOrErr.saveVersion = math.max(profileOrErr.saveVersion or 0, rec.saveVersion or 0)
-	return { ok = true, profile = profileOrErr, isNew = false }
+	profileOrErr.saveVersion = base
+	return { ok = true, profile = profileOrErr, isNew = false, generation = info.generation, baseVersion = info.baseVersion, expiresAt = info.expiresAt }
 end
 
 -- Loads with bounded retries and backoff with jitter.
@@ -152,7 +259,7 @@ function DataService.load(player: Player, token: string): LoadResult
 		if not player.Parent then
 			return { ok = false, reason = "left" }
 		end
-		last = tryLoad(player.UserId, token)
+		last = acquireWith(store, player.UserId, token, Clock.now)
 		if last.ok then
 			return last
 		end
@@ -165,74 +272,141 @@ function DataService.load(player: Player, token: string): LoadResult
 	return last
 end
 
-export type SaveResult = { ok: boolean, reason: string? }
+export type SaveRequest = {
+	token: string,
+	generation: number,
+	baseVersion: number, -- the stored saveVersion this snapshot builds on
+	snapshot: any, -- immutable deep copy; one snapshot per commitId
+	commitId: string,
+	pendingCommitIds: { string }?, -- earlier commits whose outcome was never confirmed
+	release: boolean,
+}
 
--- Saves a snapshot built by the caller (deep-copied before any yield).
--- release=true clears our lease after writing (final save on leave).
-function DataService.save(userId: number, token: string, snapshot: any, release: boolean): SaveResult
-	if not store then
+export type SaveResult = {
+	ok: boolean,
+	reason: string?,
+	version: number?, -- the committed saveVersion
+	expiresAt: number?, -- committed lease expiry (nil after release)
+	already: boolean?, -- this commit id had already landed; nothing was written
+}
+
+local function saveWith(st: any, userId: number, req: SaveRequest, nowFn: () -> number): SaveResult
+	if not st then
 		return { ok = false, reason = "store_unavailable" }
 	end
-	local lost, stale = false, false
-	local t = now()
-	local version = snapshot.saveVersion
+	local t = nowFn()
+	local expires = t + DataCfg.LeaseSeconds
+	local reason: string? = nil
+	local committed: number? = nil
+	local already = false
 	local ok, err = pcall(function()
-		store:UpdateAsync(keyFor(userId), function(old)
-			lost, stale = false, false
-			local rec = old or {}
-			local lease = rec.lease
-			if lease and lease.token ~= token and (lease.expiresAt or 0) > t then
-				lost = true
+		st:UpdateAsync(keyFor(userId), function(old)
+			reason, committed, already = nil, nil, false
+			local bad = envelopeError(old)
+			if bad then
+				reason = "corrupt"
 				return nil
 			end
-			if lease == nil and old ~= nil and rec.payload ~= nil and (rec.saveVersion or 0) > version then
-				stale = true
+			if old == nil then
+				reason = "lease_lost"
 				return nil
 			end
-			if (rec.saveVersion or 0) > version then
-				stale = true
+			local lc = old.lastCommit
+			if lc and lc.id == req.commitId then
+				already = true
+				committed = lc.version
 				return nil
 			end
+			local lease = old.lease
+			if not lease or lease.token ~= req.token or lease.generation ~= req.generation or lease.expiresAt <= t then
+				reason = "lease_lost"
+				return nil
+			end
+			local stored = old.saveVersion or 0
+			local base = req.baseVersion
+			if req.pendingCommitIds and lc and table.find(req.pendingCommitIds, lc.id) then
+				base = lc.version -- our unconfirmed commit did land; build on it
+			end
+			if stored ~= base then
+				reason = "stale"
+				return nil
+			end
+			local v = stored + 1
+			committed = v
 			return {
-				payload = snapshot,
-				saveVersion = version,
-				lease = if release then nil else { token = token, expiresAt = t + DataCfg.LeaseSeconds },
+				format = FORMAT,
+				payload = req.snapshot,
+				saveVersion = v,
+				generation = old.generation,
+				lease = if req.release then nil else { token = req.token, generation = req.generation, expiresAt = expires },
+				lastCommit = { id = req.commitId, version = v },
 			}
 		end)
 	end)
 	if not ok then
 		return { ok = false, reason = "write_failed:" .. tostring(err) }
 	end
-	if lost then
-		return { ok = false, reason = "lease_lost" }
+	if already then
+		return { ok = true, version = committed, already = true } -- expiry of the earlier write is unknown here
 	end
-	if stale then
-		return { ok = false, reason = "stale" }
+	if reason then
+		return { ok = false, reason = reason }
 	end
-	return { ok = true }
+	return { ok = true, version = committed, expiresAt = if req.release then nil else expires }
 end
 
--- Releases a lease without writing a payload (used when a player leaves
--- before their profile finished loading).
-function DataService.releaseLease(userId: number, token: string)
-	if not store then
-		return
+function DataService.save(userId: number, req: SaveRequest): SaveResult
+	return saveWith(store, userId, req, Clock.now)
+end
+
+-- Releases our lease without writing a payload (player left before their
+-- profile finished loading, or the profile is frozen). Needs the current lease.
+local function releaseWith(st: any, userId: number, token: string, generation: number): boolean
+	if not st then
+		return false
 	end
+	local released = false
 	pcall(function()
-		store:UpdateAsync(keyFor(userId), function(old)
-			if not old or not old.lease or old.lease.token ~= token then
+		st:UpdateAsync(keyFor(userId), function(old)
+			released = false
+			if envelopeError(old) or old == nil or not old.lease then
+				return nil
+			end
+			if old.lease.token ~= token or old.lease.generation ~= generation then
 				return nil
 			end
 			old.lease = nil
+			released = true
 			return old
 		end)
 	end)
+	return released
 end
 
--- Studio-only hooks for the acceptance tests (MockStore never runs live).
-if game:GetService("RunService"):IsStudio() then
-	DataService._tryLoadForTests = tryLoad
-	DataService._mockStore = MockStore
+function DataService.releaseLease(userId: number, token: string, generation: number): boolean
+	return releaseWith(store, userId, token, generation)
+end
+
+-- Studio-only hooks for the acceptance tests (mock stores never run live).
+if RunService:IsStudio() then
+	-- Bind the API to an isolated store instance for independent fixtures.
+	-- nowFn lets a test drive lease time without touching live sessions.
+	function DataService._api(st: any, nowFn: (() -> number)?)
+		local clock = nowFn or Clock.now
+		return {
+			acquire = function(userId: number, token: string)
+				return acquireWith(st, userId, token, clock)
+			end,
+			save = function(userId: number, req: SaveRequest)
+				return saveWith(st, userId, req, clock)
+			end,
+			release = function(userId: number, token: string, generation: number)
+				return releaseWith(st, userId, token, generation)
+			end,
+			key = keyFor,
+		}
+	end
+	DataService._mockStore = studioMock
 end
 
 return DataService

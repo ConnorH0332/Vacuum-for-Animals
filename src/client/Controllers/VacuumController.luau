@@ -246,7 +246,7 @@ local function onFeedback(fb: any)
 	end
 	local kind = fb.kind
 	if fb.battery then
-		StateController.setBattery(fb.battery, fb.batteryMax)
+		StateController.setBattery(fb.battery, fb.batteryMax, fb.batterySeq)
 	end
 	if kind == "tick" then
 		if fb.sessionId ~= sessionId then

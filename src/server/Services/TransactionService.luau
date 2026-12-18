@@ -38,7 +38,15 @@ function TransactionService.run(player: Player, label: string, fn: (any, number)
 	if not s or not s.ready or not s.profile then
 		return fail(Codes.NotReady)
 	end
-	if s.frozen then
+	return TransactionService.runSession(s, label, fn, opts)
+end
+
+-- Same as run() for an explicit session (used by run() and by Studio tests).
+function TransactionService.runSession(s: any, label: string, fn: (any, number) -> (string, any), opts: { critical: boolean? }?): Result
+	if not s.ready or not s.profile then
+		return fail(Codes.NotReady)
+	end
+	if not deps.StateService.canMutate(s) then
 		return fail(Codes.Frozen, nil, s.revision)
 	end
 	local now = os.time()
@@ -66,12 +74,17 @@ function TransactionService.run(player: Player, label: string, fn: (any, number)
 		deps.AnalyticsService.count("tx_invalid_" .. label)
 		return fail(Codes.InternalError, nil, s.revision)
 	end
+	-- Re-check the lease right before committing (V02).
+	if not deps.StateService.canMutate(s) then
+		return fail(Codes.Frozen, nil, s.revision)
+	end
 	-- Commit.
 	s.profile = draft
 	s.revision += 1
 	s.dirty = true
 	if opts and opts.critical then
 		s.critical = true
+		s.criticalRevision = s.revision
 	end
 	deps.StateService.sendDelta(s, label)
 	return { success = true, code = Codes.Ok, revision = s.revision, details = details }

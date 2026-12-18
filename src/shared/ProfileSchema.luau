@@ -89,6 +89,54 @@ local migrations: { [number]: (any) -> any } = {
 	end,
 }
 
+-- Preferences and guidance flags carry no value, so legacy or malformed ones
+-- are repaired to safe defaults instead of rejecting the whole profile (V13).
+-- bonusClaimed is NOT repaired here: a non-boolean is rejected by validation
+-- so a contradiction can never re-grant the one-time bonus.
+local function normalizePreferences(p: any, d: any)
+	local st = p.settings
+	if type(st) == "table" then
+		for _, k in { "sfxVolume", "musicVolume" } do
+			local v = st[k]
+			if not MathUtil.isFiniteNumber(v) then
+				st[k] = d.settings[k]
+			else
+				st[k] = math.clamp(v, 0, 1)
+			end
+		end
+		for _, k in { "reducedMotion", "showHints" } do
+			if type(st[k]) ~= "boolean" then
+				st[k] = d.settings[k]
+			end
+		end
+		for k in st do
+			if d.settings[k] == nil then
+				st[k] = nil
+			end
+		end
+	end
+	local t = p.tutorial
+	if type(t) == "table" then
+		for _, k in { "guidanceHidden", "welcomed" } do
+			if type(t[k]) ~= "boolean" then
+				t[k] = d.tutorial[k]
+			end
+		end
+		if type(t.milestones) == "table" then
+			for k, v in t.milestones do
+				if not TutorialConfig.Milestones[k] then
+					t.milestones[k] = nil -- unknown legacy flag
+				elseif type(v) ~= "boolean" then
+					t.milestones[k] = nil -- treated as not reached; never as reached
+				end
+			end
+		end
+		if not TutorialConfig.Index[t.step] then
+			t.step = d.tutorial.step -- recomputed from milestones after load
+		end
+	end
+end
+
 -- Fill harmless missing optional fields with defaults (never overwrites).
 local function fillDefaults(p: any, now: number)
 	local d = ProfileSchema.defaults(now)
@@ -119,6 +167,7 @@ local function fillDefaults(p: any, now: number)
 			end
 		end
 	end
+	normalizePreferences(p, d)
 end
 
 -- Returns ok, profileOrError. Unknown future versions are rejected rather than
@@ -397,16 +446,30 @@ function ProfileSchema.validate(p: any): (boolean, string?)
 	end
 	-- tutorial
 	local t = p.tutorial
-	if type(t) ~= "table" or type(t.bonusClaimed) ~= "boolean" or type(t.guidanceHidden) ~= "boolean" or type(t.milestones) ~= "table" then
+	if type(t) ~= "table" or type(t.bonusClaimed) ~= "boolean" or type(t.guidanceHidden) ~= "boolean" or type(t.welcomed) ~= "boolean" or type(t.milestones) ~= "table" then
 		return false, "tutorial"
 	end
 	if not TutorialConfig.Index[t.step] then
 		return false, "tutorial step"
 	end
+	for k, v in t.milestones do
+		if not TutorialConfig.Milestones[k] or type(v) ~= "boolean" then
+			return false, "tutorial milestone " .. tostring(k)
+		end
+	end
 	-- settings
 	local st = p.settings
-	if type(st) ~= "table" or not MathUtil.isFiniteNumber(st.sfxVolume) or not MathUtil.isFiniteNumber(st.musicVolume) or type(st.reducedMotion) ~= "boolean" then
+	if type(st) ~= "table" then
 		return false, "settings"
+	end
+	for _, k in { "sfxVolume", "musicVolume" } do
+		local v = st[k]
+		if not MathUtil.isFiniteNumber(v) or v < 0 or v > 1 then
+			return false, "settings " .. k
+		end
+	end
+	if type(st.reducedMotion) ~= "boolean" or type(st.showHints) ~= "boolean" then
+		return false, "settings flags"
 	end
 	return true, nil
 end

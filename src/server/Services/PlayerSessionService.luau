@@ -25,63 +25,164 @@ function PlayerSessionService.Init(d)
 	Players.CharacterAutoLoads = false
 end
 
-local function freeze(s: any, reason: string)
-	if s.frozen then
-		return
+local MAX_PENDING_COMMITS = 8
+local DEFINITIVE = { lease_lost = true, stale = true, corrupt = true }
+
+-- Studio tests give a fake session its own isolated store API.
+local function storeSave(s: any, req: any): any
+	if s.testApi then
+		return s.testApi.save(s.userId, req)
 	end
-	s.frozen = true
-	s.frozenReason = reason
-	deps.VacuumService.cancel(s.player, "Frozen")
-	deps.StateService.notice(s.player, "error", "Saving is paused. Please rejoin to keep playing safely.")
-	deps.StateService.sendDelta(s, "frozen")
+	return deps.DataService.save(s.userId, req)
 end
 
--- Saves a deep-copied snapshot outside any gameplay mutation.
+local function storeRelease(s: any)
+	if s.testApi then
+		return s.testApi.release(s.userId, s.token, s.generation)
+	end
+	return deps.DataService.releaseLease(s.userId, s.token, s.generation)
+end
+
+-- Saves one immutable snapshot. Never acquires a lease (the store requires the
+-- current one). The saving flag is always released, even on errors (V03).
 local function saveSession(s: any, release: boolean): boolean
-	if not s.profile then
+	if not s.profile or s.finalized then
 		return false
+	end
+	if s.frozen and not release then
+		return false -- frozen sessions only attempt their final, fenced save
 	end
 	if s.saving and not release then
 		return false
 	end
 	while s.saving do
-		task.wait(0.1) -- final save waits for an in-flight save (coalescing)
+		task.wait(0.1) -- a final save waits for an in-flight save (coalescing)
 	end
 	s.saving = true
-	local revisionAtSnapshot = s.revision
-	s.profile.saveVersion += 1
-	local snapshot = ProfileSchema.deepCopy(s.profile)
-	local result = { ok = false, reason = "not_attempted" }
-	for attempt = 1, DataCfg.SaveRetries do
-		result = deps.DataService.save(s.userId, s.token, snapshot, release)
-		if result.ok or result.reason == "lease_lost" or result.reason == "stale" then
-			break
+	local okRun, outcome = pcall(function(): any
+		local revisionAtSnapshot = s.revision
+		s.commitSeq += 1
+		local req = {
+			token = s.token,
+			generation = s.generation,
+			baseVersion = s.committedVersion,
+			snapshot = ProfileSchema.deepCopy(s.profile),
+			commitId = s.token .. "#" .. tostring(s.commitSeq),
+			pendingCommitIds = table.clone(s.pendingCommitIds),
+			release = release,
+		}
+		local result = { ok = false, reason = "not_attempted" }
+		for attempt = 1, DataCfg.SaveRetries do
+			result = storeSave(s, req) -- retries reuse the same commit id
+			if result.ok or DEFINITIVE[result.reason] then
+				break
+			end
+			if attempt < DataCfg.SaveRetries then
+				task.wait(if s.testApi then 0 else attempt)
+			end
 		end
-		task.wait(attempt)
-	end
+		return { result = result, revisionAtSnapshot = revisionAtSnapshot, commitId = req.commitId }
+	end)
 	s.saving = false
+	if not okRun then
+		warn("[Session] save error:", outcome)
+		s.saveFailures += 1
+		return false
+	end
+	local result = outcome.result
 	if result.ok then
-		s.savedRevision = revisionAtSnapshot
-		if s.revision == revisionAtSnapshot then
-			s.dirty = false
-		end
-		s.critical = false
+		s.committedVersion = result.version
+		table.clear(s.pendingCommitIds)
+		s.profile.saveVersion = result.version
+		s.savedRevision = math.max(s.savedRevision, outcome.revisionAtSnapshot)
+		s.dirty = s.revision > s.savedRevision
+		-- Critical priority is cleared only through the acknowledged revision.
+		s.critical = s.criticalRevision > s.savedRevision
 		s.saveFailures = 0
-		s.leaseExpiresAt = os.time() + DataCfg.LeaseSeconds
-		deps.StateService.notice(s.player, "saved", "")
+		if result.expiresAt then
+			-- Committed expiry from the store (never estimated after the call).
+			s.leaseExpiresAt = math.max(s.leaseExpiresAt, result.expiresAt)
+		end
+		if release then
+			s.finalized = true
+		elseif not s.frozen then
+			deps.StateService.notice(s.player, "saved", "")
+		end
 		return true
 	end
 	warn(string.format("[Session] save failed (%s)", tostring(result.reason)))
 	deps.AnalyticsService.count("save_failed")
 	s.saveFailures += 1
-	if result.reason == "lease_lost" or result.reason == "stale" then
-		freeze(s, result.reason)
-	elseif not release then
-		deps.StateService.notice(s.player, "warning", "Saving temporarily unavailable. Your progress is still in memory; trying again.")
+	if DEFINITIVE[result.reason] then
+		deps.StateService.freeze(s, result.reason)
+	else
+		-- The outcome is unknown: the write may have landed. Remember its id so
+		-- the next save can recognise it instead of treating it as a conflict.
+		table.insert(s.pendingCommitIds, outcome.commitId)
+		while #s.pendingCommitIds > MAX_PENDING_COMMITS do
+			table.remove(s.pendingCommitIds, 1)
+		end
+		if not release then
+			deps.StateService.notice(s.player, "warning", "Saving temporarily unavailable. Your progress is still in memory; trying again.")
+		end
 	end
 	return false
 end
 
+-- One final save + lease release per session, shared by leave and shutdown.
+-- Concurrent callers wait for the same finalization (V03).
+local function finalize(s: any)
+	if s.finalized then
+		return
+	end
+	if s.finalizing then
+		while s.finalizing do
+			task.wait(0.05)
+		end
+		return
+	end
+	s.finalizing = true
+	s.ready = false
+	local ok, err = pcall(function()
+		if s.profile then
+			if not (s.frozen and DEFINITIVE[s.frozenReason or ""]) then
+				saveSession(s, true)
+			end
+		elseif s.generation > 0 then
+			storeRelease(s)
+		end
+	end)
+	if not ok then
+		warn("[Session] finalize error:", err)
+	end
+	s.finalized = true
+	s.finalizing = false
+end
+
+-- Per-session safety and checkpoint step (run every second; exposed for
+-- Studio tests with fake sessions).
+local function tick(s: any, nowClock: number)
+	if not s.ready or not s.profile or s.frozen or s.finalizing then
+		return
+	end
+	-- Lease safety is checked independently of any save in flight (V02).
+	if not deps.StateService.canMutate(s) then
+		return
+	end
+	if s.saving then
+		return
+	end
+	if (s.critical and s.dirty and nowClock - (s.lastSaveClock or -math.huge) >= 6) or nowClock >= s.nextSaveAt then
+		-- Critical checkpoints are coalesced to at most one per 6 s per player
+		-- to stay inside DataStore write budgets.
+		s.lastSaveClock = nowClock
+		s.nextSaveAt = nowClock + DataCfg.AutosaveInterval + math.random() * DataCfg.AutosaveJitter
+		task.spawn(saveSession, s, false)
+	end
+end
+
+PlayerSessionService._tick = tick
+PlayerSessionService._finalize = finalize
 PlayerSessionService.saveSession = saveSession
 
 local function spawnCharacter(s: any)
@@ -112,7 +213,7 @@ local function onCharacterAdded(s: any, char: Model)
 	end
 	-- Battery is transient: full on respawn.
 	if s.profile then
-		s.battery = Stats.derive(s.profile.upgrades).batteryMax
+		deps.StateService.setBattery(s, Stats.derive(s.profile.upgrades).batteryMax)
 		s.actionState = "Ready"
 	end
 	deps.EquipmentService.equipCharacter(s.player)
@@ -142,7 +243,7 @@ local function onPlayerAdded(player: Player)
 	local result = deps.DataService.load(player, token)
 	if not player.Parent then
 		if result.ok then
-			deps.DataService.releaseLease(player.UserId, token)
+			deps.DataService.releaseLease(player.UserId, token, result.generation)
 		end
 		deps.StateService.remove(player)
 		return
@@ -166,15 +267,18 @@ local function onPlayerAdded(player: Player)
 	Tutorial.recompute(profile)
 	s.profile = profile
 	s.savedRevision = 0
-	s.leaseExpiresAt = os.time() + DataCfg.LeaseSeconds
+	s.generation = result.generation
+	s.committedVersion = result.baseVersion
+	s.leaseExpiresAt = result.expiresAt -- committed expiry from acquisition
 	s.nextSaveAt = os.clock() + DataCfg.AutosaveInterval + math.random() * DataCfg.AutosaveJitter
-	s.battery = Stats.derive(profile.upgrades).batteryMax
+	deps.StateService.setBattery(s, Stats.derive(profile.upgrades).batteryMax)
 
 	local plotId = deps.PlotService.assign(player)
 	if not plotId then
 		deps.StateService.notice(player, "fatal", "This server's sanctuaries are all taken. Please rejoin to find another server.")
 		task.wait(6)
-		deps.DataService.releaseLease(player.UserId, token)
+		deps.DataService.releaseLease(player.UserId, token, result.generation)
+		s.finalized = true
 		if player.Parent then
 			player:Kick("Server full — please rejoin.")
 		end
@@ -187,6 +291,7 @@ local function onPlayerAdded(player: Player)
 	if result.isNew then
 		s.dirty = true
 		s.critical = true
+		s.criticalRevision = s.revision
 	end
 	deps.StateService.sendSnapshot(s)
 	deps.StateService.broadcastPlots()
@@ -199,29 +304,15 @@ local function onPlayerAdded(player: Player)
 	spawnCharacter(s)
 end
 
-local leavingSaves = 0
-
 local function onPlayerRemoving(player: Player)
 	local s = deps.StateService.get(player)
 	if not s then
 		return
 	end
-	-- Cancel actions and freeze before the final save.
+	-- Cancel actions before the final save.
 	deps.VacuumService.removePlayer(player)
 	deps.EquipmentService.removePlayer(player)
-	local wasReady = s.ready
-	s.ready = false
-	if wasReady and s.profile and not s.frozen then
-		-- Counted so BindToClose waits for a leave-save that overlaps shutdown.
-		leavingSaves += 1
-		local okSave, err = pcall(saveSession, s, true)
-		leavingSaves -= 1
-		if not okSave then
-			warn("[PlayerSession] final save error", err)
-		end
-	elseif s.profile and not s.frozen then
-		deps.DataService.releaseLease(s.userId, s.token)
-	end
+	finalize(s)
 	deps.HabitatService.clear(player)
 	local plotId = s.plotId
 	deps.PlotService.release(player)
@@ -241,44 +332,37 @@ function PlayerSessionService.Start()
 		task.spawn(onPlayerAdded, p)
 	end
 
-	-- Autosave / lease renew loop with per-player jitter; critical
-	-- transactions get a near-term checkpoint.
+	-- Lease safety + autosave / lease renewal loop with per-player jitter;
+	-- critical transactions get a near-term checkpoint.
 	task.spawn(function()
 		while true do
-			task.wait(2)
+			task.wait(1)
 			local nowClock = os.clock()
 			for _, s in deps.StateService.all() do
-				if s.ready and s.profile and not s.frozen and not s.saving then
-					if os.time() > s.leaseExpiresAt - DataCfg.LeaseSafetyMargin then
-						-- Could not renew in time: stop mutations before the lease lapses.
-						freeze(s, "lease_expiring")
-					elseif (s.critical and s.dirty and nowClock - (s.lastSaveClock or 0) >= 6) or nowClock >= s.nextSaveAt then
-						-- Critical checkpoints are coalesced to at most one per 6 s
-						-- per player to stay inside DataStore write budgets.
-						s.lastSaveClock = nowClock
-						s.nextSaveAt = nowClock + DataCfg.AutosaveInterval + math.random() * DataCfg.AutosaveJitter
-						task.spawn(saveSession, s, false)
-					end
+				local ok, err = pcall(tick, s, nowClock)
+				if not ok then
+					warn("[Session] tick error:", err)
 				end
 			end
 		end
 	end)
 
+	-- Shutdown shares finalize() with PlayerRemoving, so an overlapping leave
+	-- and shutdown produce exactly one final save + release.
 	game:BindToClose(function()
 		local pending = 0
 		for _, s in deps.StateService.all() do
-			if s.ready and s.profile and not s.frozen then
-				pending += 1
-				task.spawn(function()
+			pending += 1
+			task.spawn(function()
+				if typeof(s.player) == "Instance" then
 					deps.VacuumService.removePlayer(s.player)
-					s.ready = false
-					saveSession(s, true)
-					pending -= 1
-				end)
-			end
+				end
+				finalize(s)
+				pending -= 1
+			end)
 		end
 		local deadline = os.clock() + 25
-		while (pending > 0 or leavingSaves > 0) and os.clock() < deadline do
+		while pending > 0 and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)

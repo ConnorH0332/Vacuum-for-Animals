@@ -138,7 +138,7 @@ function EquipmentService.onProfileChanged(player: Player)
 		return
 	end
 	local st = Stats.derive(s.profile.upgrades)
-	s.battery = math.min(s.battery, st.batteryMax)
+	deps.StateService.setBattery(s, math.min(s.battery, st.batteryMax))
 	if g and g.motorLevel ~= s.profile.upgrades.motor then
 		deps.VacuumService.cancel(player, "Upgrade")
 		EquipmentService.equipCharacter(player)
@@ -197,9 +197,11 @@ function EquipmentService.Start()
 						local pos = deps.InteractionService.rootPosition(player)
 						local safe = pos ~= nil and deps.ZoneService.isSafeFor(pos, s.plotId)
 						local rate = if safe then GameConfig.Battery.SafeRegenRate else GameConfig.Battery.RegenRate
-						s.battery = math.min(st.batteryMax, s.battery + rate * step)
-						if sendNow then
-							deps.Remotes.CaptureFeedback:FireClient(player, { kind = "battery", battery = s.battery, batteryMax = st.batteryMax })
+						deps.StateService.setBattery(s, math.min(st.batteryMax, s.battery + rate * step))
+						-- Periodic updates are gated; reaching full always sends one
+						-- guaranteed final update so the HUD never sticks below max (V07).
+						if sendNow or s.battery >= st.batteryMax then
+							deps.Remotes.CaptureFeedback:FireClient(player, { kind = "battery", battery = s.battery, batteryMax = st.batteryMax, batterySeq = s.batterySeq })
 						end
 					end
 				end

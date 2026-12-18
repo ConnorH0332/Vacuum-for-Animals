@@ -413,33 +413,10 @@ function Tests.services(deps: any): { Result }
 	local function check(id: string, name: string, cond: boolean, detail: string?)
 		table.insert(out, { id = id, name = name, ok = cond, detail = detail or "" })
 	end
-	local DS = deps.DataService
-	if DS.isMock() and DS._tryLoadForTests then
-		local MockStore = DS._mockStore
-		local uid = -4242
-		local tokA, tokB = "A:" .. math.random(), "B:" .. math.random()
-		-- T30 load failure
-		MockStore.failNext.read = 1
-		local r1 = DS._tryLoadForTests(uid, tokA)
-		check("T30", "Store read failure -> no profile, no default overwrite", not r1.ok and string.find(r1.reason or "", "read_failed") ~= nil, r1.reason)
-		-- T32 lease conflict
-		local r2 = DS._tryLoadForTests(uid, tokA)
-		local snap = r2.profile
-		snap.saveVersion = 5
-		local s1 = DS.save(uid, tokA, snap, false)
-		local r3 = DS._tryLoadForTests(uid, tokB)
-		local older = ProfileSchema.deepCopy(snap)
-		older.saveVersion = 3
-		local s2 = DS.save(uid, tokA, older, false)
-		check("T32", "Second session rejected; stale snapshot can't overwrite", r2.ok and s1.ok and not r3.ok and r3.reason == "lease_held" and not s2.ok and s2.reason == "stale", tostring(r3.reason) .. " / " .. tostring(s2.reason))
-		-- T31 save failure
-		MockStore.failNext.write = 1
-		snap.saveVersion = 6
-		local s3 = DS.save(uid, tokA, snap, false)
-		local s4 = DS.save(uid, tokA, snap, true)
-		check("T31", "Write failure reported (not 'saved'); retry succeeds", not s3.ok and s4.ok, tostring(s3.reason))
-	else
-		check("T30", "MockStore checks", false, "not in mock mode")
+	-- T30-T32 and the V01-V03/V13 regressions live in PersistenceTests and
+	-- run on isolated fixtures (never the live session's store).
+	for _, r in require(script.Parent.PersistenceTests).run(deps) do
+		table.insert(out, r)
 	end
 
 	-- T33 client integrity through the router (needs a ready player).
