@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
+local DataCfg = GameConfig.Data
 local ProfileSchema = require(Shared.ProfileSchema)
 local Codes = require(Shared.Protocol).Codes
 
@@ -312,6 +313,34 @@ function Tests.run(deps: any): { Result }
 		f.now += GameConfig.Data.LeaseSeconds + 5
 		local b = f.api.acquire(f.uid, "B")
 		check("V02c", "Recovery: next session loads the last committed state", b.ok and b.profile.coins == 8 and b.baseVersion == 1, tostring(b.profile and b.profile.coins))
+	end
+
+	do -- V02d: the store call is delayed past lease expiry; the save must be
+		-- judged at the time the transform runs, not when it was requested.
+		local f = fixture()
+		local a = f.api.acquire(f.uid, "D")
+		local writes = f.store.writes
+		f.now += DataCfg.LeaseSeconds - 5 -- still valid when the save is requested
+		f.store.hook = function()
+			f.now += 30 -- UpdateAsync is delayed; lease expires meanwhile
+		end
+		local r = commit(f, "D", a.generation, a.baseVersion, 9, false)
+		f.store.hook = nil
+		check("V02d", "Delayed UpdateAsync past lease expiry: save denied with zero writes", (not r.ok) and r.reason == "lease_lost" and f.store.writes == writes, string.format("%s writes+%d", tostring(r.reason), f.store.writes - writes))
+	end
+	do -- V02e: a delayed acquire gets its expiry from the transform time, and a
+		-- foreign lease that expired during the delay is not reported as held.
+		local f = fixture()
+		f.api.acquire(f.uid, "E1")
+		f.now += DataCfg.LeaseSeconds - 5
+		f.store.hook = function()
+			f.now += 30
+		end
+		local b = f.api.acquire(f.uid, "E2")
+		f.store.hook = nil
+		local after = f.now
+		local okSave = b.ok and commit(f, "E2", b.generation, b.baseVersion, 4, false)
+		check("V02e", "Delayed acquire: expiry counted from transform time; lease expired during delay is taken over", b.ok and b.expiresAt == after + DataCfg.LeaseSeconds and okSave and okSave.ok == true, string.format("ok=%s exp-now=%s", tostring(b.ok), tostring(b.expiresAt and b.expiresAt - after)))
 	end
 
 	---------------------------------------------------------------------------

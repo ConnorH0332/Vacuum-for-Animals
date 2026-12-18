@@ -186,12 +186,16 @@ local function acquireWith(st: any, userId: number, token: string, nowFn: () -> 
 		return { ok = false, reason = "store_unavailable" }
 	end
 	local t = nowFn()
-	local expires = t + DataCfg.LeaseSeconds
+	-- Lease time is read inside the transform (each attempt), never before the
+	-- store call: a delayed UpdateAsync must judge leases by the current time.
+	local expires = 0
 	local leaseHeld, malformed = false, nil :: string?
 	local gen, base = 0, 0
 	local ok, result = pcall(function()
 		return st:UpdateAsync(keyFor(userId), function(old)
 			leaseHeld, malformed = false, nil
+			local tNow = nowFn()
+			expires = tNow + DataCfg.LeaseSeconds
 			local bad = envelopeError(old)
 			if bad then
 				malformed = bad
@@ -202,7 +206,7 @@ local function acquireWith(st: any, userId: number, token: string, nowFn: () -> 
 			if lease and lease.token == token and lease.generation ~= nil then
 				-- Our own acquisition already landed (retried call): keep it.
 				gen = lease.generation
-			elseif lease and lease.expiresAt > t then
+			elseif lease and lease.expiresAt > tNow then
 				leaseHeld = true
 				return nil
 			else
@@ -294,14 +298,17 @@ local function saveWith(st: any, userId: number, req: SaveRequest, nowFn: () -> 
 	if not st then
 		return { ok = false, reason = "store_unavailable" }
 	end
-	local t = nowFn()
-	local expires = t + DataCfg.LeaseSeconds
+	-- The lease is judged with the time read inside the transform, so a call
+	-- delayed by the store (or retried by it) uses the current time.
+	local expires = 0
 	local reason: string? = nil
 	local committed: number? = nil
 	local already = false
 	local ok, err = pcall(function()
 		st:UpdateAsync(keyFor(userId), function(old)
 			reason, committed, already = nil, nil, false
+			local t = nowFn()
+			expires = t + DataCfg.LeaseSeconds
 			local bad = envelopeError(old)
 			if bad then
 				reason = "corrupt"
