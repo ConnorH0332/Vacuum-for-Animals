@@ -374,6 +374,14 @@ function Tests.domain(): { Result }
 		check("T38", "v0 migrates; future version and corrupt data rejected", ok1 and m1.schemaVersion == ProfileSchema.CurrentVersion and not ok2 and not ok3, string.format("%s %s %s", tostring(ok1), tostring(ok2), tostring(ok3)))
 	end
 
+	-- T38b: animals saved before variantId existed load as "normal"
+	do
+		local p, ids = capture(fresh(), "cottonbun", 1)
+		p.animals[ids[1]].variantId = nil
+		local ok, m = ProfileSchema.migrate(p, T0)
+		check("T38b", "Animal without variantId loads as normal", ok and m.animals[ids[1]].variantId == "normal", tostring(ok) .. " " .. tostring(if ok then nil else m))
+	end
+
 	-- T39 journal
 	do
 		local p, ids = capture(fresh(), "cottonbun", 2)

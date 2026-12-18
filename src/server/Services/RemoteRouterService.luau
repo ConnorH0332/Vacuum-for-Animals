@@ -315,6 +315,13 @@ function RemoteRouterService.handleAction(player: Player, payload: any)
 	if result == nil then
 		result = { success = false, code = Codes.InternalError }
 	end
+	if s.idCache[requestId] then
+		-- Expired entry being reused: drop its old slot so eviction order stays unique.
+		local i = table.find(s.idOrder, requestId)
+		if i then
+			table.remove(s.idOrder, i)
+		end
+	end
 	s.idCache[requestId] = { key = argsKey, result = result, at = os.clock() }
 	table.insert(s.idOrder, requestId)
 	while #s.idOrder > GameConfig.IdempotencyCacheSize do

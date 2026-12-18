@@ -299,7 +299,15 @@ function VacuumController.Start()
 			VacuumController.stop("MenuOpen")
 			setState("MenuOpen")
 		else
-			setState("Ready")
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not StateController.ready then
+				setState("Loading")
+			elseif not hum or hum.Health <= 0 then
+				setState("Respawning")
+			else
+				setState("Ready")
+			end
 			needFreshHold = InputController.isSuctionHeld()
 		end
 	end)

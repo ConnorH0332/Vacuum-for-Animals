@@ -16,7 +16,7 @@ Status in short: the full first loop is **implemented and played in Studio Play 
 | `src/server/Domain/*` | Pure transaction logic for Animals, Care, Economy and Tutorial. It works on a profile copy and has no yields or Instances. |
 | `src/server/Services/*` | Twenty services: Data, State, Transaction, Zone, Plot, Interaction, Equipment, Vacuum, Wildlife, Habitat, Inventory, Production, Garden, Economy, Upgrade, Tutorial, Analytics, RemoteRouter, PlayerSession and RateLimiter. |
 | `src/server/World/WorldBuilder.luau` | Builds the whole test map idempotently: terrain, hub, Exchange, Workshop, 4 plots with 2 pens each, a collector and 5 garden nodes, plus the 5 capture pockets. |
-| `src/server/Tests/AcceptanceTests.luau` | The automated acceptance-test runner (28 checks). |
+| `src/server/Tests/AcceptanceTests.luau` | The automated acceptance-test runner (29 checks). |
 | `src/server/Main.server.luau` | Bootstrap: config checks, collision groups, remotes, services and the Studio-only debug bridge. |
 | `src/client/*` | The client entry plus controllers (Net, State, UI, Input, Vacuum, FX, Audio, Camera, Interaction, Tutorial) and UI modules (Kit, HUD, Confirm, Inventory, Pen, Station panels, Journal/Settings). |
 | `tools/build_rbxlx.py` | Builds a `.rbxlx` with every script from the Rojo layout, for use without Rojo. |
@@ -135,7 +135,7 @@ Legend:
 - **PASS (script)**: verified by driving the services on a live server.
 - **Not Run**: not tested.
 
-Latest automated run: **28/28 PASS**.
+Latest automated run: **29/29 PASS** (T38b added for animals saved without `variantId`).
 
 | Case | Result | How it was checked |
 |---|---|---|

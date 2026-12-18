@@ -95,6 +95,12 @@ local function onCharacterAdded(s: any, char: Model)
 	local hum = char:WaitForChild("Humanoid", 10) :: Humanoid?
 	local hrp = char:WaitForChild("HumanoidRootPart", 10) :: BasePart?
 	if not hum or not hrp then
+		-- Broken character: try a fresh one instead of leaving the player stuck.
+		task.delay(Players.RespawnTime, function()
+			if s.player.Parent and s.player.Character == char and deps.StateService.get(s.player) == s then
+				spawnCharacter(s)
+			end
+		end)
 		return
 	end
 	if s.plotId then
@@ -193,6 +199,8 @@ local function onPlayerAdded(player: Player)
 	spawnCharacter(s)
 end
 
+local leavingSaves = 0
+
 local function onPlayerRemoving(player: Player)
 	local s = deps.StateService.get(player)
 	if not s then
@@ -204,7 +212,13 @@ local function onPlayerRemoving(player: Player)
 	local wasReady = s.ready
 	s.ready = false
 	if wasReady and s.profile and not s.frozen then
-		saveSession(s, true)
+		-- Counted so BindToClose waits for a leave-save that overlaps shutdown.
+		leavingSaves += 1
+		local okSave, err = pcall(saveSession, s, true)
+		leavingSaves -= 1
+		if not okSave then
+			warn("[PlayerSession] final save error", err)
+		end
 	elseif s.profile and not s.frozen then
 		deps.DataService.releaseLease(s.userId, s.token)
 	end
@@ -264,7 +278,7 @@ function PlayerSessionService.Start()
 			end
 		end
 		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		while (pending > 0 or leavingSaves > 0) and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)

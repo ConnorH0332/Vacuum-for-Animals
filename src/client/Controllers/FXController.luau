@@ -127,7 +127,7 @@ end
 -- Suction stream (visible to everyone, from replicated character attributes)
 ---------------------------------------------------------------------------
 type Stream = { far: Attachment, emitter: ParticleEmitter, cone: Part }
-local streams: { [Model]: Stream } = setmetatable({}, { __mode = "k" }) :: any
+local streams: { [Model]: Stream } = {}
 local localAimActive = false
 local localAim = Vector3.new(0, 0, -1)
 
@@ -172,6 +172,12 @@ local function getStream(char: Model): Stream
 end
 
 local function updateStreams()
+	for char, s in streams do
+		if not char.Parent then
+			s.cone:Destroy()
+			streams[char] = nil
+		end
+	end
 	for _, p in Players:GetPlayers() do
 		local char = p.Character
 		if char then
@@ -230,7 +236,7 @@ end
 ---------------------------------------------------------------------------
 -- World status (signs, collector, garden, habitat badges)
 ---------------------------------------------------------------------------
-local badges: { [Model]: BillboardGui } = setmetatable({}, { __mode = "k" }) :: any
+local badges: { [Model]: BillboardGui } = {}
 
 local function badgeFor(m: Model): BillboardGui?
 	local b = badges[m]
@@ -266,6 +272,12 @@ local function badgeFor(m: Model): BillboardGui?
 end
 
 local function updateHabitatBadges(now: number)
+	for m, bb in badges do
+		if not m.Parent then
+			bb:Destroy()
+			badges[m] = nil
+		end
+	end
 	local runtime = workspace:FindFirstChild("Runtime")
 	local hab = runtime and runtime:FindFirstChild("HabitatCreatures")
 	if not hab then

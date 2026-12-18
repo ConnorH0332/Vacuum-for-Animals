@@ -112,6 +112,13 @@ local function fillDefaults(p: any, now: number)
 	if type(p.stats) ~= "table" then
 		p.stats = { createdAt = now }
 	end
+	if type(p.animals) == "table" then
+		for _, a in p.animals do
+			if type(a) == "table" and a.variantId == nil then
+				a.variantId = "normal"
+			end
+		end
+	end
 end
 
 -- Returns ok, profileOrError. Unknown future versions are rejected rather than
