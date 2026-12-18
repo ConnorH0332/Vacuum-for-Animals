@@ -23,8 +23,7 @@ Run these in a separately authorized test place before publishing. If they pass,
   - A malformed envelope is quarantined, never overwritten (V01i).
 - **Profile normalization.** Old profiles that omit settings or milestones are filled on load. Invalid values are reset, and a non-boolean `bonusClaimed` is rejected (V13).
 - **Rollback.** Revert the three commits and republish the previous place.
-  - Format-2 saves stay readable by the old code only if it ignores unknown envelope keys. **The previous build does not.** It expected `{payload, saveVersion}` and will treat `format`/`lease` as extra fields, then read `payload` normally.
-  - Verify this in the isolated test place before any rollback that matters.
+  - The previous build has **not** been tested against format-2 envelopes written by this one. Before any rollback that matters, load a format-2 save with the old build in the isolated test place.
   - Profiles written by the new code also carry `tutorial.welcomed` as a boolean, which the old validator already accepted.
 
 ## Changed files
@@ -117,7 +116,7 @@ Build `7d4ca88` working tree, Studio Play on Windows, 1 client, mock store, unle
 | T39 | Journal | Lifetime count only on capture | Pass |
 | T40 | Rebuild | 3278 → 3278 parts, 4 plots | Pass |
 
-**Totals: 21 Pass, 11 Partial, 8 Not Run, 0 Fail.**
+**Totals: 19 Pass, 11 Partial, 10 Not Run, 0 Fail.**
 
 ## Still manual, and how input was driven
 
